@@ -202,6 +202,7 @@ const State = {
   allProvidersHistory: null,
   providerVisibility: {},
   providerSettings: {},
+  providerEnvDefaults: {},
   // Dashboard header tab order + custom display names (Settings → Providers)
   dashboardProvidersOrder: [],
   dashboardProviderLabels: {},
@@ -741,6 +742,14 @@ function populateAntigravityAccountMenu() {
 
 function switchAntigravityAccount(accountId) {
   if (State.antigravityAccount === accountId) return;
+  for (const key of Object.keys(State.currentQuotas || {})) {
+    if (key.startsWith('antigravity-')) delete State.currentQuotas[key];
+  }
+  const grid = document.getElementById('quota-grid-antigravity');
+  if (grid) {
+    grid.innerHTML = '';
+    delete grid.dataset.accountId;
+  }
   saveAntigravityAccount(accountId);
   updateAntigravityAccountActive();
   updateAntigravityAccountVisibility();
@@ -1710,6 +1719,107 @@ function peakChipHTML(provider) {
   return window.OnWatchPeak.peakChipMarkup(meta);
 }
 
+function anthropicAutoStartBadge(quotaName) {
+  let ps = {};
+  try {
+    ps = (State && State.providerSettings && State.providerSettings.anthropic) || {};
+  } catch (e) {
+    ps = {};
+  }
+  if (quotaName !== 'five_hour' || ps.auto_start_5h !== 'on') return '';
+  return `<span class="auto-start-badge" title="Auto-start is on (Beta): when an API poll finds an unstarted 5-hour window, onWatch sends a short Haiku prompt to start it.">
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"/></svg>
+    Auto-start
+  </span>`;
+}
+
+function syncAnthropicAutoStartBadges() {
+  document.querySelectorAll('.quota-card.anthropic-card').forEach(card => {
+    const title = card.querySelector('.quota-title');
+    if (!title) return;
+    const existing = title.querySelector('.auto-start-badge');
+    const html = anthropicAutoStartBadge(card.dataset.quota);
+    if (html && !existing) {
+      title.insertAdjacentHTML('beforeend', html);
+    } else if (!html && existing) {
+      existing.remove();
+    }
+  });
+}
+
+function providerTabAutoStartHTML(provider) {
+  let settings = {};
+  try {
+    settings = (State && State.providerSettings) || {};
+  } catch (e) {
+    settings = {};
+  }
+  const windowsByProvider = {
+    anthropic: [{ key: 'auto_start_5h', short: '5h', label: '5h' }],
+    codex: [
+      { key: 'auto_start_5h', short: '5h', label: '5h' },
+      { key: 'auto_start_7d', short: '7d', label: 'Weekly' },
+    ],
+  };
+  const windows = windowsByProvider[provider];
+  if (!windows) return '';
+  const prov = settings[provider] || {};
+  const chips = windows.map(w => {
+    const on = prov[w.key] === 'on';
+    return `<span class="tab-autostart-chip ${on ? 'is-on' : 'is-off'}" title="Auto-start ${w.label}: ${on ? 'On' : 'Off'}">${w.short}</span>`;
+  }).join('');
+  return `<span class="provider-tab-autostart">${chips}</span>`;
+}
+
+function syncProviderTabAutoStartIndicators() {
+  document.querySelectorAll('#provider-tabs .provider-tab[data-provider]').forEach(tab => {
+    const existing = tab.querySelector('.provider-tab-autostart');
+    if (existing) existing.remove();
+    const html = providerTabAutoStartHTML(tab.dataset.provider);
+    if (html) {
+      tab.insertAdjacentHTML('beforeend', html);
+    }
+  });
+}
+
+function quotaResetDisplay(q, opts = {}) {
+  const resetKey = opts.resetKey || 'resetsAt';
+  const resetAt = q[resetKey] || '';
+  const isStale = Boolean(q.isStale);
+  const elapsed = Boolean(q.resetElapsed || q.resetState === 'awaiting_reading');
+  const idle = q.resetState === 'idle';
+  const secs = Number(q.timeUntilResetSeconds) || 0;
+
+  let countdownText = '--:--';
+  let countdownClass = 'countdown';
+  if (isStale) {
+    countdownText = 'Stale reading';
+    countdownClass = 'countdown stale';
+  } else if (idle) {
+    countdownText = 'Starts on first use';
+    countdownClass = 'countdown idle';
+  } else if (elapsed) {
+    countdownText = 'Waiting for a fresh reading';
+    countdownClass = 'countdown awaiting';
+  } else if (secs > 0) {
+    countdownText = formatDuration(secs);
+    if (secs < 1800) countdownClass += ' imminent';
+  }
+
+  let resetPrefix = 'Reset at ';
+  if (isStale) resetPrefix = 'Last known reset ';
+  else if (elapsed) resetPrefix = 'Last reset at ';
+
+  let resetText = 'Reset time unavailable';
+  if (resetAt) {
+    resetText = formatResetTime(resetAt, { fullDate: Boolean(opts.fullDate), prefix: resetPrefix });
+  } else if (idle) {
+    resetText = 'Starts on first use';
+  }
+
+  return { resetAt, resetPrefix, resetText, countdownText, countdownClass };
+}
+
 function renderAnthropicQuotaCards(quotas, containerId) {
   const container = document.getElementById(containerId);
   if (!container) return;
@@ -1728,14 +1838,23 @@ function renderAnthropicQuotaCards(quotas, containerId) {
     const percentId = `percent-anth-${q.name}`;
     const statusId = `status-anth-${q.name}`;
     const resetId = `reset-anth-${q.name}`;
+    const fullDate = q.name === 'five_hour' || q.name === 'seven_day';
+    const timing = quotaResetDisplay(q, { resetKey: 'resetsAt', fullDate });
+    const autoResetNote = (q.name === 'seven_day' || q.autoResets)
+      ? '<div class="quota-subtitle">Resets automatically on Anthropic\'s schedule</div>'
+      : '';
 
     return `<article class="quota-card anthropic-card${q.isStale ? ' stale-card' : ''}" data-quota="${q.name}" data-provider="anthropic" role="button" tabindex="0" aria-label="View ${displayName} details" style="animation-delay: ${i * 60}ms">
       <header class="card-header">
-        <h2 class="quota-title">
-          <svg class="quota-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">${icon}</svg>
-          ${displayName}
-        </h2>
-        <span class="countdown" id="${countdownId}">${q.timeUntilResetSeconds > 0 ? formatDuration(q.timeUntilResetSeconds) : '--:--'}</span>
+        <div class="quota-title-block">
+          <h2 class="quota-title">
+            <svg class="quota-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">${icon}</svg>
+            ${displayName}
+            ${anthropicAutoStartBadge(q.name)}
+          </h2>
+          ${autoResetNote}
+        </div>
+        <span class="${timing.countdownClass}" id="${countdownId}">${timing.countdownText}</span>
       </header>
       <div class="progress-stats">
         <span class="usage-percent" id="${percentId}">${utilPct}%</span>
@@ -1752,7 +1871,7 @@ function renderAnthropicQuotaCards(quotas, containerId) {
           <svg class="status-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="${statusCfg.icon}"/></svg>
           ${statusCfg.label}
         </span>
-        <span class="reset-time" id="${resetId}"${q.resetsAt ? ` data-reset-at="${q.resetsAt}"` : ''}>${q.resetsAt ? formatResetTime(q.resetsAt) : ''}</span>
+        <span class="reset-time" id="${resetId}"${timing.resetAt ? ` data-reset-at="${timing.resetAt}" data-reset-full="${fullDate ? 'true' : 'false'}" data-reset-prefix="${escapeHTML(timing.resetPrefix)}"` : ''}>${escapeHTML(timing.resetText)}</span>
       </footer>
     </article>`;
   }).join('');
@@ -1782,6 +1901,8 @@ function updateAnthropicCard(quota) {
     renewsAt: quota.resetsAt,
     timeUntilReset: quota.timeUntilReset,
     timeUntilResetSeconds: quota.timeUntilResetSeconds || 0,
+    resetElapsed: Boolean(quota.resetElapsed),
+    resetState: quota.resetState || '',
     name: quota.name,
     displayName: quota.displayName,
     source: quota.source || '',
@@ -1794,11 +1915,22 @@ function updateAnthropicCard(quota) {
   const statusEl = document.getElementById(`status-anth-${quota.name}`);
   const resetEl = document.getElementById(`reset-anth-${quota.name}`);
   const countdownEl = document.getElementById(`countdown-anth-${quota.name}`);
+  const cardEl = progressEl ? progressEl.closest('.quota-card') : null;
 
   const displayPct = quota.cardPercent != null ? quota.cardPercent : (quota.utilization || 0);
   const utilPct = displayPct.toFixed(1);
   const status = quota.status || 'healthy';
+  const fullDate = quota.name === 'five_hour' || quota.name === 'seven_day';
+  const timing = quotaResetDisplay(quota, { resetKey: 'resetsAt', fullDate });
 
+  if (cardEl) {
+    cardEl.classList.toggle('stale-card', Boolean(quota.isStale));
+    const freshnessEl = cardEl.querySelector('.card-freshness');
+    if (freshnessEl && quota.ageSeconds != null) {
+      freshnessEl.classList.toggle('stale', Boolean(quota.isStale));
+      freshnessEl.textContent = freshnessLabel(quota);
+    }
+  }
   if (progressEl) {
     progressEl.style.width = `${utilPct}%`;
     progressEl.setAttribute('data-status', status);
@@ -1818,15 +1950,20 @@ function updateAnthropicCard(quota) {
     statusEl.setAttribute('data-status', status);
     statusEl.innerHTML = `<svg class="status-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="${config.icon}"/></svg>${config.label}`;
   }
-  if (resetEl) setResetTimeElement(resetEl, quota.resetsAt);
-  if (countdownEl) {
-    if (quota.timeUntilResetSeconds > 0) {
-      countdownEl.textContent = formatDuration(quota.timeUntilResetSeconds);
-      countdownEl.classList.toggle('imminent', quota.timeUntilResetSeconds < 1800);
-      countdownEl.style.display = '';
+  if (resetEl) {
+    if (timing.resetAt) {
+      setResetTimeElement(resetEl, timing.resetAt, { fullDate, prefix: timing.resetPrefix });
     } else {
-      countdownEl.style.display = 'none';
+      delete resetEl.dataset.resetAt;
+      delete resetEl.dataset.resetFull;
+      delete resetEl.dataset.resetPrefix;
+      resetEl.textContent = timing.resetText;
     }
+  }
+  if (countdownEl) {
+    countdownEl.className = timing.countdownClass;
+    countdownEl.textContent = timing.countdownText;
+    countdownEl.style.display = '';
   }
 }
 
@@ -2422,9 +2559,12 @@ function updateAntigravitySourceBadge(source) {
   badge.hidden = false;
 }
 
-function renderAntigravityQuotaCards(quotas, containerId) {
+function renderAntigravityQuotaCards(quotas, containerId, accountId = State.antigravityAccount) {
   const container = document.getElementById(containerId);
   if (!container) return;
+  if (accountId != null) {
+    container.dataset.accountId = String(accountId);
+  }
 
   container.innerHTML = quotas.map((q, i) => {
     const icon = getAntigravityIcon(q.modelId);
@@ -2442,15 +2582,20 @@ function renderAntigravityQuotaCards(quotas, containerId) {
     const resetId = `reset-antigravity-${q.modelId}`;
 
     const fractionText = quotaModeLabel(q.cardPercent != null && cardLabel === 'Remaining', quotaUsedPercent(q));
+    const timing = quotaResetDisplay(q, { resetKey: 'resetTime', fullDate: true });
+    const estimateNote = q.isEstimate ? '<div class="quota-subtitle">IDE model estimate</div>' : '';
 
-    return `<article class="quota-card antigravity-card" data-quota="${q.modelId}" data-provider="antigravity" role="button" tabindex="0" aria-label="View ${displayName} details" style="animation-delay: ${i * 60}ms">
+    return `<article class="quota-card antigravity-card${q.isStale ? ' stale-card' : ''}" data-quota="${q.modelId}" data-provider="antigravity" data-account-id="${escapeHTML(String(accountId ?? ''))}" role="button" tabindex="0" aria-label="View ${displayName} details" style="animation-delay: ${i * 60}ms">
       <header class="card-header">
-        <h2 class="quota-title">
-          <svg class="quota-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">${icon}</svg>
-          ${displayName}
-          ${q.isExhausted ? '<span class="exhausted-badge">Exhausted</span>' : ''}
-        </h2>
-        <span class="countdown" id="${countdownId}">${q.timeUntilResetSeconds > 0 ? formatDuration(q.timeUntilResetSeconds) : '--:--'}</span>
+        <div class="quota-title-block">
+          <h2 class="quota-title">
+            <svg class="quota-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">${icon}</svg>
+            ${displayName}
+            ${q.isExhausted ? '<span class="exhausted-badge">Exhausted</span>' : ''}
+          </h2>
+          ${estimateNote}
+        </div>
+        <span class="${timing.countdownClass}" id="${countdownId}">${timing.countdownText}</span>
       </header>
       <div class="progress-stats">
         <span class="usage-percent" id="${percentId}">${usagePct}%</span>
@@ -2461,12 +2606,13 @@ function renderAntigravityQuotaCards(quotas, containerId) {
           <div class="progress-fill" id="${progressId}" style="width: ${usagePct}%" data-status="${status}"></div>
         </div>
       </div>
+      ${q.ageSeconds != null ? `<div class="card-freshness${q.isStale ? ' stale' : ''}">${freshnessLabel(q)}</div>` : ''}
       <footer class="card-footer">
         <span class="status-badge" id="${statusId}" data-status="${status}">
           <svg class="status-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="${statusCfg.icon}"/></svg>
           ${statusCfg.label}
         </span>
-        <span class="reset-time" id="${resetId}"${q.resetTime ? ` data-reset-at="${q.resetTime}"` : ''}>${q.resetTime ? formatResetTime(q.resetTime) : ''}</span>
+        <span class="reset-time" id="${resetId}"${timing.resetAt ? ` data-reset-at="${timing.resetAt}" data-reset-full="true" data-reset-prefix="${escapeHTML(timing.resetPrefix)}"` : ''}>${escapeHTML(timing.resetText)}</span>
       </footer>
     </article>`;
   }).join('');
@@ -2485,7 +2631,11 @@ function renderAntigravityQuotaCards(quotas, containerId) {
   });
 }
 
-function updateAntigravityCard(quota) {
+function updateAntigravityCard(quota, accountId = State.antigravityAccount) {
+  const container = document.getElementById('quota-grid-antigravity');
+  if (container && accountId != null && container.dataset.accountId && container.dataset.accountId !== String(accountId)) {
+    return;
+  }
   const key = `antigravity-${quota.modelId}`;
   const prev = State.currentQuotas[key];
   State.currentQuotas[key] = {
@@ -2497,6 +2647,10 @@ function updateAntigravityCard(quota) {
     resetTime: quota.resetTime,
     timeUntilReset: quota.timeUntilReset,
     timeUntilResetSeconds: quota.timeUntilResetSeconds || 0,
+    resetElapsed: Boolean(quota.resetElapsed),
+    resetState: quota.resetState || '',
+    ageSeconds: quota.ageSeconds || 0,
+    isStale: Boolean(quota.isStale),
     modelId: quota.modelId,
     label: quota.label,
     displayName: quota.displayName
@@ -2508,11 +2662,21 @@ function updateAntigravityCard(quota) {
   const statusEl = document.getElementById(`status-antigravity-${quota.modelId}`);
   const resetEl = document.getElementById(`reset-antigravity-${quota.modelId}`);
   const countdownEl = document.getElementById(`countdown-antigravity-${quota.modelId}`);
+  const cardEl = progressEl ? progressEl.closest('.quota-card') : null;
 
   const displayPct = quota.cardPercent != null ? quota.cardPercent : (quota.usagePercent || 0);
   const usagePct = displayPct.toFixed(1);
   const status = quota.status || 'healthy';
+  const timing = quotaResetDisplay(quota, { resetKey: 'resetTime', fullDate: true });
 
+  if (cardEl) {
+    cardEl.classList.toggle('stale-card', Boolean(quota.isStale));
+    const freshnessEl = cardEl.querySelector('.card-freshness');
+    if (freshnessEl && quota.ageSeconds != null) {
+      freshnessEl.classList.toggle('stale', Boolean(quota.isStale));
+      freshnessEl.textContent = freshnessLabel(quota);
+    }
+  }
   if (progressEl) {
     progressEl.style.width = `${usagePct}%`;
     progressEl.setAttribute('data-status', status);
@@ -2535,15 +2699,20 @@ function updateAntigravityCard(quota) {
     statusEl.setAttribute('data-status', status);
     statusEl.innerHTML = `<svg class="status-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="${config.icon}"/></svg>${config.label}`;
   }
-  if (resetEl) setResetTimeElement(resetEl, quota.resetTime);
-  if (countdownEl) {
-    if (quota.timeUntilResetSeconds > 0) {
-      countdownEl.textContent = formatDuration(quota.timeUntilResetSeconds);
-      countdownEl.classList.toggle('imminent', quota.timeUntilResetSeconds < 1800);
-      countdownEl.style.display = '';
+  if (resetEl) {
+    if (timing.resetAt) {
+      setResetTimeElement(resetEl, timing.resetAt, { fullDate: true, prefix: timing.resetPrefix });
     } else {
-      countdownEl.style.display = 'none';
+      delete resetEl.dataset.resetAt;
+      delete resetEl.dataset.resetFull;
+      delete resetEl.dataset.resetPrefix;
+      resetEl.textContent = timing.resetText;
     }
+  }
+  if (countdownEl) {
+    countdownEl.className = timing.countdownClass;
+    countdownEl.textContent = timing.countdownText;
+    countdownEl.style.display = '';
   }
 }
 
@@ -3036,9 +3205,11 @@ async function loadAntigravityModalCycles(groupKey) {
 // seven_day -> auto_start_7d. Returns '' otherwise.
 function codexAutoStartBadge(quotaName) {
   const ps = (State.providerSettings && State.providerSettings.codex) || {};
+  const env = (State.providerEnvDefaults && State.providerEnvDefaults.codex) || {};
   const key = quotaName === 'five_hour' ? 'auto_start_5h'
     : (quotaName === 'seven_day' ? 'auto_start_7d' : null);
-  if (!key || ps[key] !== 'on') return '';
+  const value = key && ps[key] ? ps[key] : (key ? env[key] : '');
+  if (value !== 'on') return '';
   return `<span class="auto-start-badge" title="Auto-start is on (Beta): when this window resets, onWatch sends a tiny Codex request to start the window automatically.">
     <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"/></svg>
     Auto-start
@@ -3605,12 +3776,20 @@ function zonedDateKey(date, tz) {
   }
 }
 
-function formatResetTime(isoString) {
+function formatResetTime(isoString, options = {}) {
   const d = parseDateValue(isoString);
   if (!d) return '';
-  const tz = typeof getEffectiveTimezone === 'function' ? getEffectiveTimezone() : undefined;
+  const fullDate = Boolean(options && options.fullDate);
+  let tz = typeof getEffectiveTimezone === 'function' ? getEffectiveTimezone() : undefined;
+  if (fullDate && !tz) {
+    try {
+      tz = Intl.DateTimeFormat().resolvedOptions().timeZone;
+    } catch (e) { /* optional */ }
+  }
   const timeOpts = { hour: '2-digit', minute: '2-digit', hour12: false };
-  const dateOpts = { month: 'short', day: 'numeric' };
+  const dateOpts = fullDate
+    ? { year: 'numeric', month: 'short', day: 'numeric' }
+    : { month: 'short', day: 'numeric' };
   if (tz) {
     timeOpts.timeZone = tz;
     dateOpts.timeZone = tz;
@@ -3619,19 +3798,26 @@ function formatResetTime(isoString) {
   const resetDay = zonedDateKey(d, tz);
   const today = zonedDateKey(new Date(), tz);
   const localTime = d.toLocaleTimeString('en-US', timeOpts);
-  const localDate = resetDay === today ? '' : `${d.toLocaleDateString('en-US', dateOpts)}, `;
+  const localDate = (fullDate || resetDay !== today) ? `${d.toLocaleDateString('en-US', dateOpts)}, ` : '';
   const offset = tz ? formatTimezoneOffsetLabel(tz, d) : '';
-  return `Reset at ${localDate}${localTime}${offset ? ' ' + offset : ''}`;
+  const prefix = (options && options.prefix) || 'Reset at ';
+  return `${prefix}${localDate}${localTime}${offset ? ' ' + offset : ''}`;
 }
 
-function setResetTimeElement(el, isoString) {
+function setResetTimeElement(el, isoString, options = {}) {
   if (!el) return;
   if (isoString) {
+    const fullDate = options.fullDate != null ? Boolean(options.fullDate) : el.dataset.resetFull === 'true';
+    const prefix = options.prefix || el.dataset.resetPrefix || '';
     el.dataset.resetAt = isoString;
-    el.textContent = formatResetTime(isoString);
+    if (fullDate) el.dataset.resetFull = 'true';
+    if (prefix) el.dataset.resetPrefix = prefix;
+    el.textContent = formatResetTime(isoString, { fullDate, prefix });
     el.style.display = '';
   } else {
     delete el.dataset.resetAt;
+    delete el.dataset.resetFull;
+    delete el.dataset.resetPrefix;
     el.textContent = '';
   }
 }
@@ -5573,6 +5759,7 @@ async function fetchCurrent(onlyIfChanged = false) {
             renderAnthropicQuotaCards(data.quotas, 'quota-grid-anthropic');
           }
           data.quotas.forEach(q => updateAnthropicCard(q));
+          syncAnthropicAutoStartBadges();
           if (typeof window !== 'undefined') window.OnWatchCosts?.refresh();
           // Store quota names for session table headers using Anthropic display order.
           if (State.anthropicSessionQuotas.length === 0) {
@@ -5584,6 +5771,9 @@ async function fetchCurrent(onlyIfChanged = false) {
         renderCodexResetHistory([{...data, accountId: requestAccount, accountName: State.codexProfiles.find(p => p.id === requestAccount)?.name || data.accountName || 'Codex account'}]);
         fetchCodexUsage({ mode: 'codex', data });
       } else if (provider === 'antigravity') {
+        if (State.antigravityAccount && State.antigravityAccount !== 'all' && data.accountId != null && Number(data.accountId) !== Number(State.antigravityAccount)) {
+          return;
+        }
         // Antigravity response: { capturedAt: ..., quotas: [...], source: 'cli'|'ide' }
         if (data.quotas) {
           const container = document.getElementById('quota-grid-antigravity');
@@ -5593,10 +5783,11 @@ async function fetchCurrent(onlyIfChanged = false) {
           const existingIds = container ? [...container.children].map(c => c.dataset.quota).join(',') : '';
           const incomingIds = data.quotas.map(q => q.modelId).join(',');
           const hasOverviewCards = container && container.querySelector('.account-overview-card');
-          if (container && (hasOverviewCards || container.children.length === 0 || existingIds !== incomingIds)) {
-            renderAntigravityQuotaCards(data.quotas, 'quota-grid-antigravity');
+          const accountChanged = container && data.accountId != null && container.dataset.accountId !== String(data.accountId);
+          if (container && (hasOverviewCards || accountChanged || container.children.length === 0 || existingIds !== incomingIds)) {
+            renderAntigravityQuotaCards(data.quotas, 'quota-grid-antigravity', data.accountId ?? State.antigravityAccount);
           }
-          data.quotas.forEach(q => updateAntigravityCard(q));
+          data.quotas.forEach(q => updateAntigravityCard(q, data.accountId ?? State.antigravityAccount));
           updateAntigravitySourceBadge(data.source);
         }
       } else if (provider === 'minimax') {
@@ -5887,11 +6078,16 @@ function accountOverviewQuotas(provider, account) {
   if (provider === 'antigravity') {
     // Antigravity reports either agy CLI buckets or IDE logical model groups;
     // both use the same quota fields.
-    return (account.quotas || []).map(q => overviewQuotaRow({
-      label: q.displayName || q.label || q.modelId || q.quotaGroup || 'Quota',
-      quotaName: q.modelId || q.quotaGroup || null,
-      resetAt: q.resetTime || null,
-    }, q, quotaUsedPercent(q)));
+    return (account.quotas || []).map(q => {
+      const row = overviewQuotaRow({
+        label: q.displayName || q.label || q.modelId || q.quotaGroup || 'Quota',
+        quotaName: q.modelId || q.quotaGroup || null,
+        resetAt: q.resetTime || null,
+      }, q, quotaUsedPercent(q));
+      if (q.resetElapsed || q.resetState === 'awaiting_reading') row.resetElapsed = true;
+      if (q.isStale || account.isStale) row.isStale = true;
+      return row;
+    });
   }
   if (provider === 'minimax') {
     return (account.quotas || []).map(q => overviewQuotaRow({
@@ -5972,7 +6168,9 @@ function accountOverviewCardHTML(provider, account, idx) {
     ? '<p class="empty-state">No quota data yet.</p>'
     : rows.map(r => {
         const pct = Math.max(0, Math.min(100, r.percent)).toFixed(1);
-        const reset = r.resetAt ? formatResetTime(r.resetAt) : '';
+        const reset = r.resetAt ? formatResetTime(r.resetAt, provider === 'antigravity'
+          ? { fullDate: true, prefix: r.resetElapsed ? 'Last reset at ' : (r.isStale ? 'Last known reset ' : 'Reset at ') }
+          : undefined) : '';
         // Surface the Auto-start indicator for Codex windows here too, so the
         // multi-account overview (the default Codex tab) shows it.
         const startBadge = provider === 'codex' ? codexAutoStartBadge(r.quotaName) : '';
@@ -5985,7 +6183,7 @@ function accountOverviewCardHTML(provider, account, idx) {
             <div class="progress-fill" style="width: ${pct}%" data-status="${r.status}"></div>
           </div>
           ${r.caption ? `<div class="aoq-available">${escapeHTML(r.caption)}</div>` : ''}
-          <div class="aoq-reset-row">${overviewResetHTML(r.resetAt)}${reset ? `<span class="aoq-reset" data-reset-at="${escapeHTML(r.resetAt)}">${escapeHTML(reset)}</span>` : ''}</div>
+          <div class="aoq-reset-row">${overviewResetHTML(r.resetAt, 0, Date.now(), { resetElapsed: r.resetElapsed, isStale: r.isStale })}${reset ? `<span class="aoq-reset" data-reset-at="${escapeHTML(r.resetAt)}"${provider === 'antigravity' ? ' data-reset-full="true"' : ''}>${escapeHTML(reset)}</span>` : ''}</div>
         </div>`;
       }).join('');
 
@@ -8447,9 +8645,9 @@ function renderProviderKPIHTML(quotas, provider) {
     const icon = anthropicQuotaIcons[quota.name]
       || quotaIcons[quota.name]
       || '<circle cx="12" cy="12" r="10"/><path d="M12 16v-4M12 8h.01"/>';
-    const resetText = quota.resetsAt ? formatResetTime(quota.resetsAt) : '';
+    const resetText = quota.resetsAt ? formatResetTime(quota.resetsAt, provider === 'anthropic' ? { fullDate: true } : undefined) : '';
     const resetAttr = quota.resetsAt ? ` data-reset-at="${escapeHTML(quota.resetsAt)}"` : '';
-    const countdown = overviewResetHTML(quota.resetsAt, quota.timeUntilResetSeconds);
+    const countdown = typeof overviewResetHTML === 'function' ? overviewResetHTML(quota.resetsAt, quota.timeUntilResetSeconds) : '';
 
     return `<article class="quota-card provider-kpi-card" data-quota="${escapeHTML(quota.name || '')}">
       <header class="card-header">
@@ -8457,7 +8655,8 @@ function renderProviderKPIHTML(quotas, provider) {
           <h2 class="quota-title">
             <svg class="quota-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">${icon}</svg>
             ${escapeHTML(displayName)}
-            ${provider === 'codex' ? codexAutoStartBadge(quota.name) : ''}
+            ${provider === 'codex' ? codexAutoStartBadge(quota.name) : (provider === 'anthropic' ? anthropicAutoStartBadge(quota.name) : '')}
+            ${provider === 'cursor' && quota.credentialWritesPending ? '<span class="cursor-credential-write-dot" title="Credential writes pending - OAuth refresh blocked" aria-label="Credential writes pending - OAuth refresh blocked"></span>' : ''}
           </h2>
           ${index === 0 ? peakChipHTML(provider) : ''}
           ${subtitle ? `<div class="quota-subtitle">${escapeHTML(subtitle)}</div>` : ''}
@@ -11892,6 +12091,7 @@ async function loadSettings() {
 
     // Provider settings - store in State for modal use
     State.providerSettings = data.provider_settings || {};
+    State.providerEnvDefaults = data.provider_env_defaults || {};
     State.apiIntegrationsVisibility = data.api_integrations_visibility || { dashboard: true };
 
     // Global display mode (persisted under provider_settings.global.display_mode)
@@ -13205,7 +13405,7 @@ const providerSettingsConfig = {
   },
   alibaba: {
     title: 'Alibaba Token Plan',
-    desc: 'Manage Alibaba Token Plan accounts. Paste the browser session cookies (Cookie header or Netscape cookies.txt) from the Alibaba Cloud Model Studio console. Cookies expire, so re-paste them when polling reports an expired session.',
+    desc: 'Manage Alibaba Token Plan accounts. Paste login_aliyunid_ticket=... from the Alibaba Cloud Model Studio console (that cookie alone is enough), or a full Cookie header or Netscape cookies.txt. It is your full browser session, so treat it like a password. Cookies expire, so re-paste them when polling reports an expired session.',
     fields: [],
     hasAccountManagement: true,
   },
@@ -13328,6 +13528,10 @@ async function openProviderSettingsModal(providerKey) {
   // must show the real state instead: Mistral can be switched on from .env,
   // and showing "Disabled" there would switch it off on the next save.
   const effectiveDefaults = {};
+  const envDefaults = (State.providerEnvDefaults && State.providerEnvDefaults[providerKey]) || {};
+  Object.keys(envDefaults).forEach(id => {
+    if (saved[id] === undefined || saved[id] === '') effectiveDefaults[id] = envDefaults[id];
+  });
   if (providerKey === 'mistral' && saved.enabled === undefined) {
     effectiveDefaults.enabled = (await isProviderConfigured('mistral')) ? 'true' : 'false';
   }
@@ -13759,7 +13963,7 @@ async function openProviderSettingsModal(providerKey) {
     accountsHTML += '<div id="alibaba-add-form" hidden style="margin-top:12px;padding:12px;border:1px solid var(--border);border-radius:8px;background:var(--surface-inset)">';
     accountsHTML += '<div class="settings-fields">';
     accountsHTML += '<div class="settings-field"><label for="alibaba-new-name">Account Name</label><input type="text" id="alibaba-new-name" class="settings-input" placeholder="e.g. work, personal" /></div>';
-    accountsHTML += '<div class="settings-field"><label for="alibaba-new-key">Session Cookies</label><textarea id="alibaba-new-key" class="settings-input" rows="4" placeholder="Paste the Cookie header value or a Netscape cookies.txt export" autocomplete="off" spellcheck="false"></textarea></div>';
+    accountsHTML += '<div class="settings-field"><label for="alibaba-new-key">Session Cookies</label><textarea id="alibaba-new-key" class="settings-input" rows="4" placeholder="login_aliyunid_ticket=... (alone is enough), or a full Cookie header or Netscape cookies.txt export" autocomplete="off" spellcheck="false"></textarea></div>';
     accountsHTML += '<div class="settings-field"><label for="alibaba-new-region">Region</label><input type="text" id="alibaba-new-region" class="settings-input" value="ap-southeast-1" placeholder="ap-southeast-1" autocomplete="off" /></div>';
     accountsHTML += '</div>';
     accountsHTML += '<div style="display:flex;gap:8px;margin-top:8px">';
@@ -13960,6 +14164,11 @@ async function saveProviderSettings() {
       .map(input => [input.dataset.starterAccount, input.value.trim()])
       .filter(([, schedule]) => schedule));
   }
+  const envDefaults = (State.providerEnvDefaults && State.providerEnvDefaults[providerKey]) || {};
+  Object.keys(envDefaults).forEach(id => {
+    const unsaved = baseline[id] === undefined || baseline[id] === '';
+    if (unsaved && provData[id] === envDefaults[id]) delete provData[id];
+  });
 
   try {
     const payload = { provider_settings: { [providerKey]: provData } };
@@ -14012,6 +14221,8 @@ async function saveProviderSettings() {
         : 'Settings saved. Changes apply automatically - no restart needed.');
     // Reflect live-applied changes (e.g. Codex auto-start badges) immediately.
     if (providerKey === 'codex') syncCodexAutoStartBadges();
+    if (providerKey === 'anthropic') syncAnthropicAutoStartBadges();
+    syncProviderTabAutoStartIndicators();
     showSettingsFeedback(feedbackEl, savedMsg, 'success');
     setTimeout(closeProviderSettingsModal, 1200);
   } catch (e) {
@@ -14083,6 +14294,10 @@ function setupProviderReload() {
       } else {
         await populateProviderToggles(State.providerVisibility || {});
         await populateDashboardTabOrder();
+        try {
+          const fresh = await getSettingsData();
+          if (fresh) State.providerEnvDefaults = fresh.provider_env_defaults || {};
+        } catch (_) { /* keep the old defaults */ }
         if (result) {
           result.textContent = 'Provider configuration reloaded.';
           result.className = 'settings-test-result success';
@@ -15161,6 +15376,8 @@ document.addEventListener('DOMContentLoaded', async () => {
     const d = await getSettingsData();
     if (d) {
       State.providerSettings = d.provider_settings || {};
+      State.providerEnvDefaults = d.provider_env_defaults || {};
+      syncProviderTabAutoStartIndicators();
     }
   } catch (_) { /* non-critical: badges simply won't render until settings load */ }
   // Redirect to saved default provider if no explicit provider in URL

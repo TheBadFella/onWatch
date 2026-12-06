@@ -7015,6 +7015,10 @@ func (h *Handler) buildAnthropicCurrentOK() (response map[string]interface{}, re
 	quotas := make([]map[string]interface{}, 0, len(latestPerQuota))
 	for _, q := range latestPerQuota {
 		age := now.Sub(q.CapturedAt)
+		if age < 0 {
+			age = 0
+		}
+		isStale := age > 30*time.Minute
 		qMap := map[string]interface{}{
 			"name":          q.Name,
 			"displayName":   api.AnthropicDisplayName(q.Name),
@@ -7023,14 +7027,9 @@ func (h *Handler) buildAnthropicCurrentOK() (response map[string]interface{}, re
 			"source":        q.Source,
 			"lastUpdatedAt": q.CapturedAt.Format(time.RFC3339),
 			"ageSeconds":    int64(age.Seconds()),
-			"isStale":       age > 30*time.Minute,
+			"isStale":       isStale,
 		}
-		if q.ResetsAt != nil {
-			timeUntilReset := time.Until(*q.ResetsAt)
-			qMap["resetsAt"] = q.ResetsAt.Format(time.RFC3339)
-			qMap["timeUntilReset"] = formatDuration(timeUntilReset)
-			qMap["timeUntilResetSeconds"] = int64(timeUntilReset.Seconds())
-		}
+		applyAnthropicResetTiming(qMap, q.Name, q.Source, q.Utilization, q.ResetsAt, isStale, now)
 		// Enrich with tracker data
 		if h.anthropicTracker != nil {
 			if summary, err := h.anthropicTracker.UsageSummary(q.Name); err == nil && summary != nil {
@@ -7079,6 +7078,10 @@ func (h *Handler) buildAnthropicCurrentFallbackOK(response map[string]interface{
 	// public builder always did.
 	quotas := make([]map[string]interface{}, 0, len(orderedQuotas))
 	age := now.Sub(latest.CapturedAt)
+	if age < 0 {
+		age = 0
+	}
+	isStale := age > 30*time.Minute
 	for _, q := range orderedQuotas {
 		qMap := map[string]interface{}{
 			"name":          q.Name,
@@ -7088,14 +7091,9 @@ func (h *Handler) buildAnthropicCurrentFallbackOK(response map[string]interface{
 			"source":        "api",
 			"lastUpdatedAt": latest.CapturedAt.Format(time.RFC3339),
 			"ageSeconds":    int64(age.Seconds()),
-			"isStale":       age > 30*time.Minute,
+			"isStale":       isStale,
 		}
-		if q.ResetsAt != nil {
-			timeUntilReset := time.Until(*q.ResetsAt)
-			qMap["resetsAt"] = q.ResetsAt.Format(time.RFC3339)
-			qMap["timeUntilReset"] = formatDuration(timeUntilReset)
-			qMap["timeUntilResetSeconds"] = int64(timeUntilReset.Seconds())
-		}
+		applyAnthropicResetTiming(qMap, q.Name, "api", q.Utilization, q.ResetsAt, isStale, now)
 		if h.anthropicTracker != nil {
 			if summary, err := h.anthropicTracker.UsageSummary(q.Name); err == nil && summary != nil {
 				qMap["currentRate"] = summary.CurrentRate
@@ -7107,6 +7105,32 @@ func (h *Handler) buildAnthropicCurrentFallbackOK(response map[string]interface{
 	response["quotas"] = quotas
 	applyDisplayModeToResponse(response, h.getDisplayMode("anthropic"))
 	return response, true, true
+}
+
+func applyAnthropicResetTiming(qMap map[string]interface{}, name, source string, utilization float64, resetsAt *time.Time, isStale bool, now time.Time) {
+	if name == "seven_day" {
+		qMap["autoResets"] = true
+	}
+	if resetsAt != nil {
+		timeUntilReset := resetsAt.Sub(now)
+		qMap["resetsAt"] = resetsAt.Format(time.RFC3339)
+		if timeUntilReset <= 0 {
+			qMap["timeUntilReset"] = "0m"
+			qMap["timeUntilResetSeconds"] = int64(0)
+			qMap["resetElapsed"] = true
+			qMap["resetState"] = "awaiting_reading"
+		} else {
+			qMap["timeUntilReset"] = formatDuration(timeUntilReset)
+			qMap["timeUntilResetSeconds"] = int64(timeUntilReset.Seconds())
+			qMap["resetState"] = "active"
+		}
+		return
+	}
+	if name == "five_hour" && source == "api" && !isStale && utilization == 0 {
+		qMap["resetState"] = "idle"
+		return
+	}
+	qMap["resetState"] = "unavailable"
 }
 
 // anthropicUtilStatus returns a status string based on utilization percentage.
@@ -10424,9 +10448,11 @@ func (h *Handler) buildAntigravityCurrentOK(accountID ...int64) (response map[st
 	tr := h.antigravityTrackerFor(acct)
 	now := time.Now().UTC()
 	response = map[string]interface{}{
-		"capturedAt": now.Format(time.RFC3339),
-		"quotas":     []interface{}{},
-		"pools":      []interface{}{},
+		"capturedAt":  now.Format(time.RFC3339),
+		"accountId":   acct,
+		"accountName": h.antigravityAccountName(acct),
+		"quotas":      []interface{}{},
+		"pools":       []interface{}{},
 	}
 
 	if h.store == nil {
@@ -10444,6 +10470,16 @@ func (h *Handler) buildAntigravityCurrentOK(accountID ...int64) (response map[st
 	}
 
 	response["capturedAt"] = latest.CapturedAt.Format(time.RFC3339)
+	age := now.Sub(latest.CapturedAt)
+	if age < 0 {
+		age = 0
+	}
+	stale := snapshotStale(now, latest.CapturedAt)
+	response["ageSeconds"] = int64(age.Seconds())
+	response["lastUpdatedAt"] = latest.CapturedAt.Format(time.RFC3339)
+	if stale {
+		response["isStale"] = true
+	}
 	if latest.Email != "" {
 		response["email"] = latest.Email
 	}
@@ -10457,13 +10493,11 @@ func (h *Handler) buildAntigravityCurrentOK(accountID ...int64) (response map[st
 	if latest.Source != "" && latest.Source != "unknown" {
 		response["source"] = latest.Source
 	}
-	response["accountId"] = acct
-	response["accountName"] = h.antigravityAccountName(acct)
 
 	// The agy CLI source reports bucket rows (weekly + 5h per group); render them
 	// directly rather than collapsing into the IDE's logical model groups.
 	if latest.Source == api.AntigravitySourceCLI {
-		quotas := h.buildAntigravityCLIQuotas(latest.Models, tr)
+		quotas := h.buildAntigravityCLIQuotas(latest.Models, tr, age, latest.CapturedAt, stale, now)
 		response["quotas"] = quotas
 		response["pools"] = quotas
 		if lowest := lowestAntigravityPool(quotas); lowest != nil {
@@ -10490,16 +10524,12 @@ func (h *Handler) buildAntigravityCurrentOK(accountID ...int64) (response map[st
 			"models":            g.ModelIDs,
 			"modelLabels":       g.Labels,
 			"color":             g.Color,
+			"ageSeconds":        int64(age.Seconds()),
+			"lastUpdatedAt":     latest.CapturedAt.Format(time.RFC3339),
+			"isStale":           stale,
+			"isEstimate":        true,
 		}
-		if g.ResetTime != nil {
-			timeUntilReset := g.TimeUntilReset
-			if timeUntilReset < 0 {
-				timeUntilReset = 0
-			}
-			qMap["resetTime"] = g.ResetTime.Format(time.RFC3339)
-			qMap["timeUntilReset"] = formatDuration(timeUntilReset)
-			qMap["timeUntilResetSeconds"] = int64(timeUntilReset.Seconds())
-		}
+		applyAntigravityResetTiming(qMap, g.ResetTime, now)
 
 		if tr != nil {
 			groupRate := 0.0
@@ -10528,7 +10558,7 @@ func (h *Handler) buildAntigravityCurrentOK(accountID ...int64) (response map[st
 
 // buildAntigravityCLIQuotas renders agy CLI bucket rows (one card per bucket,
 // e.g. Gemini Weekly/5h, Claude+GPT Weekly/5h) in stable display order.
-func (h *Handler) buildAntigravityCLIQuotas(models []api.AntigravityModelQuota, tr *tracker.AntigravityTracker) []map[string]interface{} {
+func (h *Handler) buildAntigravityCLIQuotas(models []api.AntigravityModelQuota, tr *tracker.AntigravityTracker, age time.Duration, capturedAt time.Time, stale bool, now time.Time) []map[string]interface{} {
 	ordered := make([]api.AntigravityModelQuota, len(models))
 	copy(ordered, models)
 	sort.SliceStable(ordered, func(i, j int) bool {
@@ -10557,16 +10587,11 @@ func (h *Handler) buildAntigravityCLIQuotas(models []api.AntigravityModelQuota, 
 			"models":            []string{m.ModelID},
 			"modelLabels":       []string{m.Label},
 			"color":             api.AgyBucketColor(m.ModelID),
+			"ageSeconds":        int64(age.Seconds()),
+			"lastUpdatedAt":     capturedAt.Format(time.RFC3339),
+			"isStale":           stale,
 		}
-		if m.ResetTime != nil {
-			timeUntilReset := m.TimeUntilReset
-			if timeUntilReset < 0 {
-				timeUntilReset = 0
-			}
-			qMap["resetTime"] = m.ResetTime.Format(time.RFC3339)
-			qMap["timeUntilReset"] = formatDuration(timeUntilReset)
-			qMap["timeUntilResetSeconds"] = int64(timeUntilReset.Seconds())
-		}
+		applyAntigravityResetTiming(qMap, m.ResetTime, now)
 		if tr != nil {
 			if summary, err := tr.UsageSummary(m.ModelID); err == nil && summary != nil {
 				qMap["currentRate"] = summary.CurrentRate
@@ -10576,6 +10601,25 @@ func (h *Handler) buildAntigravityCLIQuotas(models []api.AntigravityModelQuota, 
 		quotas = append(quotas, qMap)
 	}
 	return quotas
+}
+
+func applyAntigravityResetTiming(qMap map[string]interface{}, resetTime *time.Time, now time.Time) {
+	if resetTime == nil {
+		qMap["resetState"] = "unavailable"
+		return
+	}
+	timeUntilReset := resetTime.Sub(now)
+	qMap["resetTime"] = resetTime.Format(time.RFC3339)
+	if timeUntilReset <= 0 {
+		qMap["timeUntilReset"] = "0m"
+		qMap["timeUntilResetSeconds"] = int64(0)
+		qMap["resetElapsed"] = true
+		qMap["resetState"] = "awaiting_reading"
+		return
+	}
+	qMap["timeUntilReset"] = formatDuration(timeUntilReset)
+	qMap["timeUntilResetSeconds"] = int64(timeUntilReset.Seconds())
+	qMap["resetState"] = "active"
 }
 
 // lowestAntigravityPool returns the quota entry with the least remaining.

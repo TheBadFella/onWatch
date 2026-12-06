@@ -1,6 +1,5 @@
-## Fork 1.1.10
+## Fork 1.1.11
 
-- See when Codex and Claude starter requests were sent, whether a later quota reading confirmed the window, and why a starter is waiting.
-- Set optional daily starter hours for Codex and Claude. Codex profiles can override the provider's hours.
-- Compare Codex account readiness and get a dashboard alert when quota readings stay stale or an account needs to reconnect.
-- Move routine Codex, Claude and Antigravity poll logs to debug level.
+- Show reset countdowns and full local timestamps on Anthropic 5-Hour Limit and Weekly All-Model cards, including idle, awaiting-reading, unavailable, and stale states, plus starter status details and Statusline Only polling notices.
+- Show per-account reset countdowns and full local timestamps on Antigravity selected-account and All accounts views for both the default managed CLI account and isolated bridge accounts, keeping account switches isolated.
+- Add 5h and 7d auto-start status chips to supported provider sidebar tabs (Anthropic and Codex).

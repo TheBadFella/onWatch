@@ -4,7 +4,13 @@ function overviewResetText(deadline, now = Date.now()) {
   return seconds > 0 ? 'Resets in ' + formatDuration(seconds) : 'Reset due';
 }
 
-function overviewResetHTML(resetAt, seconds = 0, now = Date.now()) {
+function overviewResetHTML(resetAt, seconds = 0, now = Date.now(), opts = {}) {
+  if (opts && opts.isStale) {
+    return '<span class="overview-reset-unknown">Stale reading</span>';
+  }
+  if (opts && opts.resetElapsed) {
+    return '<span class="overview-reset-unknown">Waiting for a fresh reading</span>';
+  }
   let deadline = resetAt ? Date.parse(resetAt) : NaN;
   if (!Number.isFinite(deadline) && Number.isFinite(Number(seconds)) && Number(seconds) > 0) {
     deadline = now + Number(seconds) * 1000;

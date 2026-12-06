@@ -106,6 +106,16 @@ func (h *Handler) starterStatuses(provider, account string) []store.StarterStatu
 			h.logger.Warn("Could not read starter status", "provider", provider, "account_id", account, "error", err)
 			continue
 		}
+		if provider == "anthropic" {
+			var sourceMode string
+			_ = json.Unmarshal(providers[provider]["source_mode"], &sourceMode)
+			if sourceMode == "" && h.config != nil {
+				sourceMode = h.config.AnthropicSource
+			}
+			if sourceMode == "statusline" {
+				status.Waiting = "Statusline Only mode: enable API polling (Auto or API Only) for auto-start"
+			}
+		}
 		statuses = append(statuses, status)
 	}
 	return statuses

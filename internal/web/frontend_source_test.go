@@ -16,6 +16,9 @@ func frontendSource() ([]byte, error) {
 	if err != nil {
 		return nil, err
 	}
+	if len(files) == 0 {
+		return staticFS.ReadFile("static/app.js")
+	}
 	sort.Strings(files)
 	var out []byte
 	for _, f := range files {
