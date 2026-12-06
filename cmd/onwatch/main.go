@@ -1853,6 +1853,14 @@ func run() error {
 	}
 	if geminiAg != nil {
 		geminiAg.SetPollingCheck(func() bool { return isPollingEnabled("gemini") })
+		geminiAg.SetAutoStart24hCheck(func() bool {
+			raw, err := db.GetSetting("provider_settings")
+			if err != nil || raw == "" {
+				return false
+			}
+			var settings map[string]map[string]any
+			return json.Unmarshal([]byte(raw), &settings) == nil && settings["gemini"]["auto_start_24h"] == "on"
+		})
 	}
 	if cursorAg != nil {
 		cursorAg.SetPollingCheck(func() bool { return isPollingEnabled("cursor") })

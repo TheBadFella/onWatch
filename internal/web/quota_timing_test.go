@@ -271,3 +271,44 @@ func TestBuildAntigravityCurrent_TwoAccountsIsolatedTiming(t *testing.T) {
 		t.Fatalf("empty account = %#v (hasData=%v), want accountId=%d and hasData=false", emptyResp, hasData, emptyAcc.ID)
 	}
 }
+
+func TestBuildGeminiCurrent_StarterStatus(t *testing.T) {
+	s, err := store.New(":memory:")
+	if err != nil {
+		t.Fatalf("store.New: %v", err)
+	}
+	defer s.Close()
+
+	cfg := createTestConfigWithGemini()
+	h := NewHandler(s, nil, nil, nil, cfg)
+
+	now := time.Now().UTC()
+	if _, err := s.InsertGeminiSnapshot(&api.GeminiSnapshot{
+		CapturedAt: now,
+		Quotas: []api.GeminiQuota{
+			{ModelID: "gemini-2.5-pro", RemainingFraction: 1.0, UsagePercent: 0},
+		},
+	}); err != nil {
+		t.Fatalf("InsertGeminiSnapshot: %v", err)
+	}
+	if err := s.SetSetting("provider_settings", `{"gemini":{"auto_start_24h":"on"}}`); err != nil {
+		t.Fatalf("SetSetting: %v", err)
+	}
+	attempted := now.Add(-10 * time.Minute)
+	if err := s.SetStarterStatus("gemini", "", store.StarterStatus{
+		Quota:       api.GeminiFamilyPro,
+		Result:      "sent",
+		AttemptedAt: &attempted,
+	}); err != nil {
+		t.Fatalf("SetStarterStatus: %v", err)
+	}
+
+	resp := h.buildGeminiCurrent()
+	statuses, _ := resp["starterStatuses"].([]store.StarterStatus)
+	if len(statuses) != 3 {
+		t.Fatalf("expected 3 family starterStatuses, got %#v", statuses)
+	}
+	if statuses[0].Quota != api.GeminiFamilyPro || statuses[0].Result != "sent" {
+		t.Fatalf("unexpected pro starterStatus: %+v", statuses[0])
+	}
+}

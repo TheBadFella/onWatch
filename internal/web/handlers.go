@@ -1902,7 +1902,8 @@ var providerEnumFields = map[string]map[string][]string{
 		"source":       {"both", "ide", "cli"},
 	},
 	"gemini": {
-		"display_mode": {"usage", "available"},
+		"display_mode":   {"usage", "available"},
+		"auto_start_24h": {"off", "on"},
 	},
 	"cursor": {
 		"display_mode": {"usage", "available"},

@@ -158,6 +158,7 @@
         <div class="quota-grid" id="quota-grid-deepseek" data-provider="deepseek"></div>
         {{else if eq .CurrentProvider "gemini"}}
         <!-- Gemini quota cards (dynamically populated by JS) -->
+        <div id="gemini-starter-status" class="quota-readiness" hidden></div>
         <div class="quota-grid" id="quota-grid-gemini" data-provider="gemini"></div>
         {{else if eq .CurrentProvider "cursor"}}
         <!-- Cursor quota cards (dynamically populated by JS) -->

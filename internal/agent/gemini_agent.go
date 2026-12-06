@@ -49,6 +49,9 @@ type GeminiAgent struct {
 
 	// Tier caching
 	tierFetched bool
+
+	autoStart24hEnabled func() bool
+	startWindow         func(context.Context, string) error
 }
 
 // NewGeminiAgent creates a new GeminiAgent with the given dependencies.
@@ -308,6 +311,8 @@ func (a *GeminiAgent) poll(ctx context.Context) {
 			a.logger.Error("Gemini tracker processing failed", "error", err)
 		}
 	}
+
+	a.maybeStartIdleWindows(ctx, snapshot.Quotas, now)
 
 	if a.notifier != nil {
 		for _, q := range snapshot.Quotas {

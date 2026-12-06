@@ -86,13 +86,25 @@ func (h *Handler) starterStatuses(provider, account string) []store.StarterStatu
 		quota, key string
 		enabled    bool
 	}
-	quotas := []starterToggle{{"five_hour", "auto_start_5h", false}}
-	if provider == "codex" {
-		quotas = append(quotas, starterToggle{"seven_day", "auto_start_7d", false})
+	var quotas []starterToggle
+	switch provider {
+	case "codex":
+		quotas = []starterToggle{
+			{"five_hour", "auto_start_5h", false},
+			{"seven_day", "auto_start_7d", false},
+		}
 		if h.config != nil {
 			quotas[0].enabled = h.config.CodexAutoStart5h
 			quotas[1].enabled = h.config.CodexAutoStart7d
 		}
+	case "gemini":
+		quotas = []starterToggle{
+			{api.GeminiFamilyPro, "auto_start_24h", false},
+			{api.GeminiFamilyFlash, "auto_start_24h", false},
+			{api.GeminiFamilyFlashLite, "auto_start_24h", false},
+		}
+	default:
+		quotas = []starterToggle{{"five_hour", "auto_start_5h", false}}
 	}
 	var statuses []store.StarterStatus
 	for _, q := range quotas {
@@ -130,7 +142,7 @@ func (h *Handler) codexAccountReadiness(accountID int64, snapshot *api.CodexSnap
 }
 
 func validStarterSettings(settings map[string]interface{}) bool {
-	for _, provider := range []string{"anthropic", "codex"} {
+	for _, provider := range []string{"anthropic", "codex", "gemini"} {
 		fields, _ := settings[provider].(map[string]interface{})
 		if raw, exists := fields["starter_schedule"]; exists {
 			schedule, ok := raw.(string)

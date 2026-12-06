@@ -18,6 +18,9 @@ func (h *Handler) currentGemini(w http.ResponseWriter, r *http.Request) {
 // buildGeminiCurrent builds current Gemini response.
 func (h *Handler) buildGeminiCurrent() map[string]interface{} {
 	response, _, _ := h.buildGeminiCurrentOK()
+	if h.store != nil {
+		response["starterStatuses"] = h.starterStatuses("gemini", "")
+	}
 	return response
 }
 

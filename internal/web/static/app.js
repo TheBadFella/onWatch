@@ -1760,6 +1760,7 @@ function providerTabAutoStartHTML(provider) {
       { key: 'auto_start_5h', short: '5h', label: '5h' },
       { key: 'auto_start_7d', short: '7d', label: 'Weekly' },
     ],
+    gemini: [{ key: 'auto_start_24h', short: '24h', label: '24h' }],
   };
   const windows = windowsByProvider[provider];
   if (!windows) return '';
@@ -2718,6 +2719,34 @@ function updateAntigravityCard(quota, accountId = State.antigravityAccount) {
 
 // ── Gemini Quota Cards ──
 
+function geminiAutoStartBadge() {
+  let ps = {};
+  try {
+    ps = (State && State.providerSettings && State.providerSettings.gemini) || {};
+  } catch (e) {
+    ps = {};
+  }
+  if (ps.auto_start_24h !== 'on') return '';
+  return `<span class="auto-start-badge" title="Auto-start is on (Beta): when a poll finds an unstarted 24-hour window, onWatch sends a short Gemini CLI prompt to start it.">
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"/></svg>
+    Auto-start
+  </span>`;
+}
+
+function syncGeminiAutoStartBadges() {
+  document.querySelectorAll('.quota-card.gemini-card').forEach(card => {
+    const title = card.querySelector('.quota-title');
+    if (!title) return;
+    const existing = title.querySelector('.auto-start-badge');
+    const html = geminiAutoStartBadge();
+    if (html && !existing) {
+      title.insertAdjacentHTML('beforeend', html);
+    } else if (!html && existing) {
+      existing.remove();
+    }
+  });
+}
+
 function renderGeminiQuotaCards(quotas, containerId) {
   const container = document.getElementById(containerId);
   if (!container) return;
@@ -2749,6 +2778,7 @@ function renderGeminiQuotaCards(quotas, containerId) {
         <h2 class="quota-title">
           <svg class="quota-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="10"/><path d="M12 2a15.3 15.3 0 0 1 4 10 15.3 15.3 0 0 1-4 10 15.3 15.3 0 0 1-4-10 15.3 15.3 0 0 1 4-10z"/></svg>
           ${displayName}
+          ${geminiAutoStartBadge()}
           ${q.isExhausted ? '<span class="exhausted-badge">Exhausted</span>' : ''}
         </h2>
         <span class="countdown" id="${countdownId}">${q.timeUntilResetSeconds > 0 ? formatDuration(q.timeUntilResetSeconds) : '--:--'}</span>
@@ -5803,12 +5833,14 @@ async function fetchCurrent(onlyIfChanged = false) {
           }
         }
       } else if (provider === 'gemini') {
+        updateQuotaReadiness('gemini-starter-status', data);
         if (data.quotas) {
           const container = document.getElementById('quota-grid-gemini');
           if (container && container.children.length === 0) {
             renderGeminiQuotaCards(data.quotas, 'quota-grid-gemini');
           }
           data.quotas.forEach(q => updateGeminiCard(q));
+          syncGeminiAutoStartBadges();
         }
       } else if (provider === 'cursor') {
         if (data.quotas) {
@@ -6114,7 +6146,7 @@ function accountOverviewQuotas(provider, account) {
 }
 
 function quotaReadinessHTML(account) {
-  const labels = { five_hour: 'Five-hour', seven_day: 'Weekly' };
+  const labels = { five_hour: 'Five-hour', seven_day: 'Weekly', pro: 'Gemini Pro', flash: 'Gemini Flash', flash_lite: 'Gemini Flash Lite' };
   const states = {
     ready: 'Quota available',
     limited: 'Quota exhausted',
@@ -8655,7 +8687,7 @@ function renderProviderKPIHTML(quotas, provider) {
           <h2 class="quota-title">
             <svg class="quota-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">${icon}</svg>
             ${escapeHTML(displayName)}
-            ${provider === 'codex' ? codexAutoStartBadge(quota.name) : (provider === 'anthropic' ? anthropicAutoStartBadge(quota.name) : '')}
+            ${provider === 'codex' ? codexAutoStartBadge(quota.name) : (provider === 'anthropic' ? anthropicAutoStartBadge(quota.name) : (provider === 'gemini' && typeof geminiAutoStartBadge === 'function' ? geminiAutoStartBadge() : ''))}
             ${provider === 'cursor' && quota.credentialWritesPending ? '<span class="cursor-credential-write-dot" title="Credential writes pending - OAuth refresh blocked" aria-label="Credential writes pending - OAuth refresh blocked"></span>' : ''}
           </h2>
           ${index === 0 ? peakChipHTML(provider) : ''}
@@ -13439,7 +13471,13 @@ const providerSettingsConfig = {
   gemini: {
     title: 'Gemini',
     desc: 'Gemini is auto-detected from your local credentials. Use the telemetry toggle to enable or disable tracking.',
-    fields: [],
+    fields: [
+      { id: 'auto_start_24h', label: 'Auto-start 24h window (Beta)', type: 'select', options: [
+        { value: 'off', text: 'Off' },
+        { value: 'on', text: 'On' },
+      ], default: 'off', noRestart: true, hint: 'Sends a short Gemini CLI prompt when a poll finds an unstarted 24-hour window. Requires the gemini CLI on the daemon\'s PATH.' },
+      starterScheduleField,
+    ],
   },
   mistral: {
     title: 'Mistral', desc: 'Track included API and Vibe allowances plus separate pay-as-you-go charges. Authentication and display changes apply immediately.',
@@ -14222,6 +14260,7 @@ async function saveProviderSettings() {
     // Reflect live-applied changes (e.g. Codex auto-start badges) immediately.
     if (providerKey === 'codex') syncCodexAutoStartBadges();
     if (providerKey === 'anthropic') syncAnthropicAutoStartBadges();
+    if (providerKey === 'gemini') syncGeminiAutoStartBadges();
     syncProviderTabAutoStartIndicators();
     showSettingsFeedback(feedbackEl, savedMsg, 'success');
     setTimeout(closeProviderSettingsModal, 1200);

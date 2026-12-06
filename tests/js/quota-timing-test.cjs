@@ -228,3 +228,25 @@ test('Provider tabs show 5h and weekly auto-start enabled/off indicators for sup
   assert.match(codexTab.inserted, /is-on[^>]*title="Auto-start Weekly: On"[^>]*>7d</);
   assert.equal(agyTab.inserted, '');
 });
+
+test('Gemini tab and cards show 24h auto-start indicator when enabled', () => {
+  const geminiTab = { dataset: { provider: 'gemini' }, inserted: '', querySelector: () => null, insertAdjacentHTML(_p, html) { this.inserted = html; } };
+  const ctx = makeTimingContext({
+    State: {
+      providerSettings: {
+        gemini: { auto_start_24h: 'on' },
+      },
+    },
+    document: {
+      getElementById: () => null,
+      querySelectorAll: sel => sel === '#provider-tabs .provider-tab[data-provider]' ? [geminiTab] : [],
+    },
+  });
+  vm.runInContext(extract('providerTabAutoStartHTML'), ctx);
+  vm.runInContext(extract('syncProviderTabAutoStartIndicators'), ctx);
+  vm.runInContext(extract('geminiAutoStartBadge'), ctx);
+  ctx.syncProviderTabAutoStartIndicators();
+
+  assert.match(geminiTab.inserted, /is-on[^>]*title="Auto-start 24h: On"[^>]*>24h</);
+  assert.match(ctx.geminiAutoStartBadge(), /Auto-start/);
+});
