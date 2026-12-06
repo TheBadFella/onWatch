@@ -393,7 +393,10 @@ func (a *AnthropicAgent) autoRefreshAllowed() bool {
 }
 
 // claudeCodeRunning reports whether the Claude Code CLI is executing, using the
-// agent's override when set and the package-level detector otherwise.
+// agent's override when set and the package-level detector otherwise. The
+// auto quota-starter's own `claude -p` turn always counts, even with
+// detection switched off: it can refresh the shared OAuth token itself, so
+// onWatch must not spend the same refresh token meanwhile.
 func (a *AnthropicAgent) claudeCodeRunning() bool {
 	if a.isClaudeCodeRunning != nil {
 		return a.isClaudeCodeRunning()
@@ -434,6 +437,15 @@ func authRetryBackoff(attempt int) time.Duration {
 		return authPausedRetryMaxInterval
 	}
 	return backoff
+}
+
+// storedTokenIsNewer reports whether stored credentials hold an access token
+// other than the one this poll used, so something else (Claude Code) rotated
+// them after the pre-poll re-read. A stored token superseded by an unsaved
+// onWatch refresh is older, not newer.
+func (a *AnthropicAgent) storedTokenIsNewer(creds *api.AnthropicCredentials) bool {
+	return a.lastToken != "" && creds.AccessToken != "" &&
+		creds.AccessToken != a.lastToken && creds.AccessToken != a.supersededToken
 }
 
 // applyRefreshedTokens persists a rotated OAuth token pair and installs the new
@@ -697,6 +709,12 @@ func (a *AnthropicAgent) poll(ctx context.Context) {
 					a.logger.Error("Anthropic tracker processing failed", "error", err)
 				}
 			}
+			// Hybrid: periodically do a full API poll for supplementary quotas
+			// (seven_day_sonnet, extra_usage, etc.) that statusline doesn't
+			// provide. On such a cycle the API snapshot decides about the
+			// auto-starter: the statusline file only changes on interactive
+			// replies, so it can miss a session started elsewhere.
+			apiDue := a.beginSupplementalAPIPoll()
 			a.pollCycleCount++
 			a.logger.Debug("Anthropic poll complete",
 				"source", "statusline",
@@ -705,9 +723,7 @@ func (a *AnthropicAgent) poll(ctx context.Context) {
 			if a.rateLimitFailCount > 0 {
 				a.rateLimitFailCount--
 			}
-			// Hybrid: periodically do a full API poll for supplementary quotas
-			// (seven_day_sonnet, extra_usage, etc.) that statusline doesn't provide.
-			if a.beginSupplementalAPIPoll() {
+			if apiDue {
 				a.logger.Info("Hybrid API poll triggered",
 					"cycle", a.pollCycleCount,
 					"interval", a.apiPollInterval())
@@ -825,18 +841,39 @@ func (a *AnthropicAgent) poll(ctx context.Context) {
 					"fail_count", a.rateLimitFailCount)
 			}
 
-			// Try to refresh token to get fresh rate limit window.
-			// Skip if Claude Code is running - refreshing burns CC's token.
-			if !a.autoRefreshAllowed() {
-				a.logger.Debug("Skipping 429 bypass refresh - auto_refresh_tokens disabled")
-				return
-			}
-			if a.claudeCodeRunning() {
-				a.logger.Debug("Claude Code running, skipping 429 bypass refresh")
-				return
-			}
 			if a.credsRefresh != nil {
+				// creds is read from storage now, never from memory: Claude
+				// Code (for example the auto-starter's `claude -p` turn) may
+				// have rotated the tokens since this poll began.
 				if creds := a.credsRefresh(); creds != nil && creds.RefreshToken != "" {
+					if a.storedTokenIsNewer(creds) {
+						// Storage already holds a newer access token, which has
+						// its own fresh rate-limit window. Use it rather than
+						// spend the refresh token Claude Code just received.
+						a.logger.Info("Stored Anthropic token changed during this poll, retrying with it instead of refreshing")
+						a.client.SetToken(creds.AccessToken)
+						a.lastToken = creds.AccessToken
+						resp, err = a.client.FetchQuotas(ctx)
+						if err != nil {
+							if ctx.Err() != nil {
+								return
+							}
+							a.logger.Warn("Retry with the stored token failed, will retry next poll", "error", err)
+							pollFailed("anthropic", "", err)
+							return
+						}
+						goto processResponse
+					}
+					// Reusing a stored access token above spends no refresh token.
+					// Only an OAuth refresh needs these safety guards.
+					if !a.autoRefreshAllowed() {
+						a.logger.Debug("Skipping 429 bypass refresh - auto_refresh_tokens disabled")
+						return
+					}
+					if a.claudeCodeRunning() {
+						a.logger.Debug("Claude Code running, skipping 429 bypass refresh")
+						return
+					}
 					newTokens, refreshErr := api.RefreshAnthropicToken(ctx, creds.RefreshToken)
 					if refreshErr != nil {
 						// Classify the OAuth refresh failure
@@ -1045,6 +1082,8 @@ processResponse:
 			a.logger.Error("Anthropic tracker processing failed", "error", err)
 		}
 	}
+
+	a.maybeStartFiveHourWindow(ctx, *resp, now)
 
 	// Check notification thresholds
 	if a.notifier != nil {
