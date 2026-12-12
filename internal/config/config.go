@@ -61,6 +61,12 @@ type Config struct {
 	AnthropicToken     string // ANTHROPIC_TOKEN or auto-detected
 	AnthropicAutoToken bool   // true if token was auto-detected
 	AnthropicSource    string // ANTHROPIC_SOURCE: "auto" (default), "statusline", "api"
+	// AnthropicConfigDirs lists extra Claude Code config dirs to track
+	// (ANTHROPIC_CONFIG_DIRS), for logins kept apart with CLAUDE_CONFIG_DIR.
+	AnthropicConfigDirs []string
+	// AnthropicHasAccounts is true when profile accounts exist
+	// (ANTHROPIC_TOKEN_<NAME> or <data dir>/anthropic-profiles/*.json).
+	AnthropicHasAccounts bool
 
 	// Copilot provider configuration
 	CopilotToken string // COPILOT_TOKEN (GitHub PAT with copilot scope)
@@ -78,8 +84,8 @@ type Config struct {
 	OpenCodeGoBaseURL     string // OPENCODE_GO_BASE_URL override for proxy setups (default https://opencode.ai)
 	// Ollama Cloud provider configuration
 	OllamaAPIKey       string  // OLLAMA_API_KEY from ollama.com/settings/keys
-	OllamaMonthlyLimit float64 // OLLAMA_MONTHLY_LIMIT: included usage cap in USD (overrides the plan default; 0 = derive from plan)
-	OllamaResetDay     int     // OLLAMA_RESET_DAY: day of month the included usage resets (1-31; 0 = account anniversary)
+	OllamaMonthlyLimit float64 // OLLAMA_MONTHLY_LIMIT: monthly included-credit display limit in USD (0 = API; legacy windows unaffected)
+	OllamaResetDay     int     // OLLAMA_RESET_DAY: monthly reset day override 1-31 at 00:00 UTC (0 = API; legacy windows unaffected)
 	// Muse coding-plan provider configuration (auto-detected from `muse login` or META_API_KEY)
 	MuseAPIKey           string // META_API_KEY or auto-detected Muse login key
 	MuseAutoToken        bool   // true if key was auto-detected from local Muse credentials
@@ -457,6 +463,7 @@ func loadFromEnvAndFlags(flags *flagValues) (*Config, error) {
 	if cfg.AnthropicSource == "" {
 		cfg.AnthropicSource = "auto"
 	}
+	cfg.AnthropicConfigDirs = parseAnthropicConfigDirs(os.Getenv("ANTHROPIC_CONFIG_DIRS"))
 
 	// Copilot provider
 	cfg.CopilotToken = os.Getenv("COPILOT_TOKEN")
@@ -912,7 +919,7 @@ func (c *Config) AvailableProviders() []string {
 
 func (c *Config) availableProvidersLocked() []string {
 	var providers []string
-	if c.AnthropicToken != "" {
+	if c.AnthropicToken != "" || c.AnthropicHasAccounts {
 		providers = append(providers, "anthropic")
 	}
 	if c.SyntheticAPIKey != "" {
@@ -1002,7 +1009,7 @@ func (c *Config) hasProviderLocked(name string) bool {
 	case "zai":
 		return c.ZaiAPIKey != ""
 	case "anthropic":
-		return c.AnthropicToken != ""
+		return c.AnthropicToken != "" || c.AnthropicHasAccounts
 	case "copilot":
 		return c.CopilotToken != ""
 	case "codex":
@@ -1067,7 +1074,7 @@ func (c *Config) hasMultipleProvidersLocked() bool {
 	if c.ZaiAPIKey != "" {
 		count++
 	}
-	if c.AnthropicToken != "" {
+	if c.AnthropicToken != "" || c.AnthropicHasAccounts {
 		count++
 	}
 	if c.CopilotToken != "" {
@@ -1415,4 +1422,23 @@ func (c *Config) OpenCodeGoConfigured() bool {
 
 func (c *Config) openCodeGoConfiguredLocked() bool {
 	return c.OpenCodeGoAPIKey != "" || (c.OpenCodeGoWorkspaceID != "" && c.OpenCodeGoAuthCookie != "")
+}
+
+// parseAnthropicConfigDirs splits ANTHROPIC_CONFIG_DIRS on the OS path list
+// separator or commas and expands a leading ~. Validation (absolute, existing)
+// happens where the dirs are used.
+func parseAnthropicConfigDirs(raw string) []string {
+	var dirs []string
+	for _, part := range strings.FieldsFunc(raw, func(r rune) bool { return r == ',' || r == os.PathListSeparator }) {
+		dir := strings.TrimSpace(part)
+		if dir == "~" || strings.HasPrefix(dir, "~/") || strings.HasPrefix(dir, `~\`) {
+			if home, err := os.UserHomeDir(); err == nil && home != "" {
+				dir = filepath.Join(home, dir[1:])
+			}
+		}
+		if dir != "" {
+			dirs = append(dirs, filepath.Clean(dir))
+		}
+	}
+	return dirs
 }

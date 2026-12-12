@@ -1,6 +1,6 @@
 # onWatch - personal fork
 
-[![Version](https://img.shields.io/badge/Version-v1.1.13-blue)](https://github.com/TheBadFella/onWatch/releases/tag/fork-v1.1.13)
+[![Version](https://img.shields.io/badge/Version-v1.1.14-blue)](https://github.com/TheBadFella/onWatch/releases/tag/fork-v1.1.14)
 
 This is my fork of [onllm-dev/onWatch](https://github.com/onllm-dev/onWatch), maintained for my own multi-account monitoring setup.
 The changes focus on the dashboard, account connections, subscription costs, reset visibility, and notifications.
@@ -29,7 +29,11 @@ This README covers the additions and changes in this fork.
 - Reorganized notification settings, collapsible delivery sections, and improved mobile forms.
 - Optional homepage connection prompts and dismissible SMTP setup reminders.
 
-## New in the upstream sync
+## Upstream v2.15.1
+
+- [Claude accounts](docs/ANTHROPIC_ACCOUNTS.md) have separate usage histories and alerts. Auto-start applies to the system login only.
+- **Find provider** filters the links in the expanded sidebar. Use the arrow keys to choose a result, Enter to open it and Escape to clear the search.
+- The updater checks the downloaded binary against the fork release checksum.
 
 - [Zenmux](docs/ZENMUX_SETUP.md) tracks subscription quotas and model usage.
 - [Alibaba Token Plan](docs/ALIBABA_SETUP.md) tracks 5-hour, weekly, and monthly quotas across accounts.

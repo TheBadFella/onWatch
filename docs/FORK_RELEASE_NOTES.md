@@ -1,4 +1,7 @@
-## Fork 1.1.13
+## Fork 1.1.14
 
-- Keep the 5h, 7d and 24h auto-start badges visible on phones and desktops. In the compact sidebar, badges sit below the provider icon. In the expanded sidebar, they sit beside the provider name.
-- Screen readers now announce the provider name and whether auto-start is on or off for each window.
+- Merge upstream through v2.15.1. Claude accounts now have separate usage histories, reset windows and alerts. Existing history follows the system default account.
+- Search providers from the expanded sidebar. The compact view keeps the auto-start indicators, and the account selectors still support the fork's Antigravity bridges.
+- Keep repeated readings compact per Claude account and use the retained readings to recognize flat usage when forecasting a reset.
+- Verify downloaded updates against the fork release's SHA256SUMS before replacing the binary.
+- Load dashboard assets locally and refresh cached scripts and styles when their content changes.

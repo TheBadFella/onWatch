@@ -17,22 +17,22 @@ class DashboardPage:
         self.page.wait_for_selector(".app-header", timeout=10000)
 
     def select_provider(self, name: str) -> None:
-        """Click a provider tab by its visible text."""
-        self.page.click(f'.provider-tab:has-text("{name}")')
+        """Open a provider from the persistent sidebar."""
+        self.page.click(f'#provider-tabs .provider-tab:has-text("{name}")')
         # Wait for page to reflect the new provider
         self.page.wait_for_load_state("networkidle", timeout=10000)
 
     def get_active_provider(self) -> str:
-        """Return the data-provider attribute of the active provider tab."""
+        """Return the data-provider attribute of the active provider link."""
         tab = self.page.query_selector(".provider-tab.active")
         if tab:
             return tab.get_attribute("data-provider") or ""
         return ""
 
     def get_provider_tabs(self) -> list[str]:
-        """Return a list of provider tab texts."""
-        tabs = self.page.query_selector_all(".provider-tab")
-        return [tab.inner_text().strip() for tab in tabs]
+        """Return the names of every provider destination (All and switcher options)."""
+        tabs = self.page.query_selector_all("#provider-nav .provider-tab")
+        return [(tab.text_content() or "").strip() for tab in tabs]
 
     def get_quota_cards(self) -> list[str]:
         """Return a list of quota card data-quota attributes visible on the page."""

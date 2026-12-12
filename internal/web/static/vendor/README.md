@@ -1,6 +1,7 @@
 # Dashboard chart assets
 
-These are the existing upstream chart dependencies, served locally to avoid
+The dashboard now serves the matching versions from [static/lib](../lib/LICENSES.txt).
+These were the original fork sources, served locally to avoid
 blocking dashboard initialization on an external CDN. No library was added or
 upgraded. Keep their versions aligned with upstream's layout template.
 

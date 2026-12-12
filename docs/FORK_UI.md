@@ -86,12 +86,14 @@ submissions. Returning with the browser's Back button restores the form controls
 It initializes without loading charts or making dashboard settings requests.
 Dashboard chart libraries use the same pinned versions as upstream, served from
 OnWatch's embedded assets so CDN delays cannot hold up the account controls.
-Source URLs and licenses are in `internal/web/static/vendor/README.md`.
+The pinned versions, checksums and licenses are in `internal/web/static/lib/LICENSES.txt`.
 
 ## Live usage updates
 
-The fork includes upstream v2.14.15, including Codex reset-credit reporting,
-Cursor usage fixes, provider polling status, and DeepSeek peak-hour information.
+Fork 1.1.14 includes upstream v2.15.1. Use **Find provider** in the expanded
+sidebar to filter the provider list, then press Enter to open the highlighted
+provider. Escape clears the filter. [Claude accounts](ANTHROPIC_ACCOUNTS.md)
+have separate histories. The five-hour starter applies to the system login only.
 Auto-start badges use a compact label with space before it. Table pagination
 stays in one horizontal row, scrolling within the footer when a narrow screen
 cannot fit every button. Padding separates page buttons from the scrollbar.

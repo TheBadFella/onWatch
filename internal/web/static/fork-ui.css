@@ -25,10 +25,19 @@
   box-shadow: none;
   z-index: 30;
 }
+/* The upstream header uses a flex spacer to break rows. It would
+   consume the sidebar's vertical space on narrow screens. */
+.app-header.app-sidebar::after { content: none; }
+.app-sidebar .provider-tabs .provider-tab { flex-shrink: 0; }
 .sidebar-heading { display: flex; align-items: center; justify-content: space-between; gap: 6px; }
 .sidebar-heading .header-brand { gap: 8px; }
 .sidebar-heading .brand-icon { width: 25px; height: 25px; }
 .sidebar-toggle { flex-shrink: 0; width: 32px; height: 32px; }
+.sidebar-providers { display: flex; flex-direction: column; flex: 1 1 auto; min-height: 44px; gap: 6px; }
+.sidebar-providers .provider-tab { text-decoration: none; }
+.sidebar-providers #provider-switcher-trigger { width: 100%; min-height: 36px; }
+.sidebar-collapsed .sidebar-providers #provider-switcher-trigger,
+.sidebar-collapsed .sidebar-providers #provider-switcher-panel { display: none; }
 .app-sidebar .provider-tabs {
   flex-direction: column;
   flex: 1 1 auto;

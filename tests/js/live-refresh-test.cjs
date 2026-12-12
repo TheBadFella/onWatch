@@ -27,7 +27,7 @@ function fixture() {
   const timers=new Map(), listeners=new Map();
   const doc={hidden:false,addEventListener:(event,fn)=>listeners.set(event,fn),removeEventListener:(event,fn)=>{if(listeners.get(event)===fn)listeners.delete(event);}};
   const context=vm.createContext({
-    document:doc, window:{}, refreshResetChipTips(){}, State:{}, Date:{now:()=>now}, REFRESH_INTERVAL:Number(app.match(/const REFRESH_INTERVAL = (\d+)/)[1]),
+    getCurrentProvider:()=>"codex", document:doc, window:{}, refreshResetChipTips(){}, State:{}, Date:{now:()=>now}, REFRESH_INTERVAL:Number(app.match(/const REFRESH_INTERVAL = (\d+)/)[1]),
     setInterval:(fn,ms)=>{timers.set(++sequence,{fn,ms});return sequence;},clearInterval:id=>timers.delete(id),
     fetchCurrent:async live=>{calls.current++; assert.equal(live,true);},
     fetchHistory:async()=>{calls.history++;},fetchDeepInsights:async()=>{calls.insights++;},

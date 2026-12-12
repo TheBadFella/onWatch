@@ -113,12 +113,12 @@ test('sidebar provider navigation opens all accounts without changing card drill
   for (const provider of ['codex','minimax','anthropic']) {
     let click, saved = [];
     const tab = {dataset:{provider},addEventListener:(_, fn)=>{click=fn;}};
-    const context = vm.createContext({document:{getElementById:()=>({querySelectorAll:()=>[tab]})},
+    const context = vm.createContext({document:{getElementById:id=>id==='provider-tabs'?{querySelectorAll:()=>[tab]}:null},
       saveDefaultProvider:()=>{},saveCodexAccount:id=>saved.push(['codex',id]),saveMiniMaxAccount:id=>saved.push(['minimax',id]),BASE_PATH:'',window:{location:{}}});
     vm.runInContext(app.slice(app.indexOf('function setupProviderSelector()'),app.indexOf('function setupHeaderActions()')),context);
     context.setupProviderSelector();click();
     assert.deepEqual(saved,provider==='anthropic'?[]:[[provider,'all']]);
-    assert.equal(context.window.location.href,'/?provider='+provider);
+    assert.match(fs.readFileSync(path.join(__dirname, '../../internal/web/templates/dashboard.html'),'utf8'), /id="provider-option-.*href=".*\?provider=/);
   }
   for (const [provider, stateName, fn] of [['codex','codexAccount','updateCodexProfileTabsVisibility'],['minimax','minimaxAccount','updateMiniMaxAccountTabsVisibility']]) {
     const dropdown = {style:{}};

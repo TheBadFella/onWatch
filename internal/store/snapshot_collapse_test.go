@@ -175,3 +175,29 @@ func TestCollapseExistingRunsBackfillsOnce(t *testing.T) {
 		t.Fatalf("second run removed %d, err %v", again, err)
 	}
 }
+
+func TestAnthropicInterleavedAccountsRetainIndependentEndpoints(t *testing.T) {
+	s, err := New(":memory:")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	base := time.Now().UTC().Truncate(time.Second)
+	for minute := 0; minute < 4; minute++ {
+		for _, id := range []int64{101, 102} {
+			_, err := s.InsertAnthropicSnapshot(&api.AnthropicSnapshot{
+				AccountID: id, CapturedAt: base.Add(time.Duration(minute) * time.Minute),
+				Quotas: []api.AnthropicQuota{{Name: "five_hour", Utilization: 25}},
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	for _, id := range []int64{101, 102} {
+		times := snapshotTimes(t, s, "SELECT captured_at FROM anthropic_snapshots WHERE account_id = ? ORDER BY id", id)
+		if len(times) != 2 || !times[0].Equal(base) || !times[1].Equal(base.Add(3*time.Minute)) {
+			t.Fatalf("account %d: %v", id, times)
+		}
+	}
+}

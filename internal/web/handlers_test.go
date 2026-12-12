@@ -1673,6 +1673,39 @@ func TestHandler_Dashboard_PreservesProviderQueryParam(t *testing.T) {
 	}
 }
 
+// Sidebar navigation includes All and precedes the account pickers.
+// A single provider has no switcher but keeps its picker.
+func TestHandler_Dashboard_HeaderOrder(t *testing.T) {
+	t.Parallel()
+	render := func(cfg *config.Config, provider string) string {
+		h := NewHandler(nil, nil, nil, nil, cfg)
+		rr := httptest.NewRecorder()
+		h.Dashboard(rr, httptest.NewRequest(http.MethodGet, "/?provider="+provider, nil))
+		if rr.Code != http.StatusOK {
+			t.Fatalf("status %d", rr.Code)
+		}
+		body := rr.Body.String()
+		return body[:strings.Index(body, "</aside>")]
+	}
+
+	header := render(createTestConfigWithBoth(), "synthetic")
+	switcher := strings.Index(header, `id="provider-switcher-trigger"`)
+	picker := strings.Index(header, `id="anthropic-profile-dropdown"`)
+	all := strings.Index(header, `data-provider="both"`)
+	navEnd := strings.Index(header, `</nav>`)
+	if switcher < 0 || all < switcher || navEnd < all || picker < navEnd {
+		t.Fatal("want searchable provider links, including All, before the account pickers")
+	}
+
+	single := render(createTestConfigWithCodex(), "codex")
+	if strings.Contains(single, `id="provider-nav"`) {
+		t.Error("a single provider needs no switcher")
+	}
+	if strings.Count(single, `id="codex-profile-dropdown"`) != 1 {
+		t.Error("a single provider still renders its account picker, once")
+	}
+}
+
 func TestHandler_Dashboard_CodexView_RestoresProfileTabsAndTables(t *testing.T) {
 	t.Parallel()
 	cfg := createTestConfigWithCodex()
@@ -3196,8 +3229,8 @@ func TestHandler_Login_GET_RendersForm(t *testing.T) {
 	}
 
 	body := rr.Body.String()
-	if !strings.Contains(body, "/static/app.js?v=2.11.0") {
-		t.Fatalf("expected login page to include versioned app.js URL, body=%s", body)
+	if !strings.Contains(body, "/static/app.js?v="+staticAssetVersions["app.js"]) {
+		t.Fatalf("expected login page to include the content-hashed app.js URL, body=%s", body)
 	}
 	if !regexp.MustCompile(`/static/app\.js\?v=[^"\s]+`).MatchString(body) {
 		t.Fatalf("expected login page to include non-empty app.js version token, body=%s", body)
@@ -5410,7 +5443,7 @@ func TestHandler_Dashboard_WithProviderParam(t *testing.T) {
 	}
 }
 
-func TestHandler_Dashboard_AppJSVersionedURL_Rendered(t *testing.T) {
+func TestHandler_Dashboard_AssetURLsCarryContentHash(t *testing.T) {
 	t.Parallel()
 	cfg := createTestConfigWithAll()
 	h := NewHandler(nil, nil, nil, nil, cfg)
@@ -5424,13 +5457,17 @@ func TestHandler_Dashboard_AppJSVersionedURL_Rendered(t *testing.T) {
 		t.Fatalf("expected status 200, got %d", rr.Code)
 	}
 
+	// The token is a content hash, not the release version: a rebuild of the
+	// same version must still bust the immutable cache of style.css.
 	body := rr.Body.String()
-	if !strings.Contains(body, "/static/app.js?v=2.11.0") {
-		t.Fatalf("expected versioned app.js URL, body=%s", body)
+	for _, asset := range []string{"app.js", "style.css", "theme-init.js"} {
+		want := "/static/" + asset + "?v=" + staticAssetVersions[asset]
+		if len(staticAssetVersions[asset]) != 16 || !strings.Contains(body, want) {
+			t.Fatalf("expected %s, body=%s", want, body)
+		}
 	}
-
-	if strings.Contains(body, "/static/app.js?v=") && !strings.Contains(body, "/static/app.js?v=2.11.0") {
-		t.Fatalf("expected app.js version token to match 2.11.0, body=%s", body)
+	if strings.Contains(body, "?v=2.11.0") {
+		t.Fatalf("asset URLs must not carry the release version, body=%s", body)
 	}
 }
 
@@ -6056,104 +6093,6 @@ func TestCycleSumConsumptionSince(t *testing.T) {
 // ═══════════════════════════════════════════════════════════════════
 // ── Anthropic billing period helper tests ──
 // ═══════════════════════════════════════════════════════════════════
-
-func TestGroupAnthropicBillingPeriods_Empty(t *testing.T) {
-	t.Parallel()
-	result := groupAnthropicBillingPeriods(nil)
-	if result != nil {
-		t.Errorf("expected nil for empty cycles, got %v", result)
-	}
-}
-
-func TestGroupAnthropicBillingPeriods_SingleCycle(t *testing.T) {
-	t.Parallel()
-	now := time.Now().UTC()
-	cycles := []*store.AnthropicResetCycle{
-		{CycleStart: now, PeakUtilization: 50.0},
-	}
-	result := groupAnthropicBillingPeriods(cycles)
-	if len(result) != 1 {
-		t.Fatalf("expected 1 period, got %d", len(result))
-	}
-	if result[0].maxPeak != 50.0 {
-		t.Errorf("expected maxPeak 50.0, got %.1f", result[0].maxPeak)
-	}
-}
-
-func TestGroupAnthropicBillingPeriods_WithReset(t *testing.T) {
-	t.Parallel()
-	now := time.Now().UTC()
-	// DESC order: peak drops >50% indicating reset. Need peak > 5 for detection.
-	cycles := []*store.AnthropicResetCycle{
-		{CycleStart: now, PeakUtilization: 10.0},                     // new period
-		{CycleStart: now.Add(-1 * time.Hour), PeakUtilization: 80.0}, // old period peak
-		{CycleStart: now.Add(-2 * time.Hour), PeakUtilization: 60.0}, // old period
-	}
-	result := groupAnthropicBillingPeriods(cycles)
-	if len(result) != 2 {
-		t.Fatalf("expected 2 periods (reset detected), got %d", len(result))
-	}
-}
-
-func TestGroupAnthropicBillingPeriods_LowPeakNoReset(t *testing.T) {
-	t.Parallel()
-	now := time.Now().UTC()
-	// Peak <= 5 should not trigger a reset boundary even if it drops
-	cycles := []*store.AnthropicResetCycle{
-		{CycleStart: now, PeakUtilization: 1.0},
-		{CycleStart: now.Add(-1 * time.Hour), PeakUtilization: 4.0},
-	}
-	result := groupAnthropicBillingPeriods(cycles)
-	if len(result) != 1 {
-		t.Fatalf("expected 1 period (low peak no reset), got %d", len(result))
-	}
-}
-
-func TestAnthropicBillingPeriodCount(t *testing.T) {
-	t.Parallel()
-	now := time.Now().UTC()
-	cycles := []*store.AnthropicResetCycle{
-		{CycleStart: now, PeakUtilization: 50.0},
-	}
-	result := anthropicBillingPeriodCount(cycles)
-	if result != 1 {
-		t.Errorf("expected count 1, got %d", result)
-	}
-}
-
-func TestAnthropicBillingPeriodAvg_Empty(t *testing.T) {
-	t.Parallel()
-	result := anthropicBillingPeriodAvg(nil)
-	if result != 0 {
-		t.Errorf("expected 0 for empty, got %.1f", result)
-	}
-}
-
-func TestAnthropicBillingPeriodAvg_WithData(t *testing.T) {
-	t.Parallel()
-	now := time.Now().UTC()
-	cycles := []*store.AnthropicResetCycle{
-		{CycleStart: now, PeakUtilization: 60.0},
-	}
-	result := anthropicBillingPeriodAvg(cycles)
-	if result != 60.0 {
-		t.Errorf("expected avg 60.0, got %.1f", result)
-	}
-}
-
-func TestAnthropicBillingPeriodPeak(t *testing.T) {
-	t.Parallel()
-	now := time.Now().UTC()
-	cycles := []*store.AnthropicResetCycle{
-		{CycleStart: now, PeakUtilization: 10.0},
-		{CycleStart: now.Add(-1 * time.Hour), PeakUtilization: 80.0},
-		{CycleStart: now.Add(-2 * time.Hour), PeakUtilization: 60.0},
-	}
-	result := anthropicBillingPeriodPeak(cycles)
-	if result != 80.0 {
-		t.Errorf("expected peak 80.0, got %.1f", result)
-	}
-}
 
 // ═══════════════════════════════════════════════════════════════════
 // ── anthropicCycleToMap tests ──
@@ -7477,9 +7416,11 @@ func TestHandler_LoginPost_RateLimited(t *testing.T) {
 		rl.RecordFailure("192.168.1.1")
 	}
 
-	// Login attempt from blocked IP
+	// Login attempt from blocked IP. The peer must be loopback for
+	// X-Forwarded-For to be honored (untrusted peers cannot spoof their IP).
 	req := httptest.NewRequest(http.MethodPost, "/login", strings.NewReader("username=admin&password=wrong"))
 	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	req.RemoteAddr = "127.0.0.1:12345"
 	req.Header.Set("X-Forwarded-For", "192.168.1.1")
 	rr := httptest.NewRecorder()
 	h.Login(rr, req)
@@ -8121,7 +8062,7 @@ func TestHandler_UpdateSettings_Notifications_PushChannel(t *testing.T) {
 }
 
 // ═══════════════════════════════════════════════════════════════════
-// ── computeAnthropicRate coverage (via insights with enough data) ──
+// ── Anthropic insights pace coverage (enough data for a rate) ──
 // ═══════════════════════════════════════════════════════════════════
 
 func TestHandler_Insights_Anthropic_ComputeRate(t *testing.T) {
@@ -8462,119 +8403,6 @@ func TestHandler_BuildAnthropicInsights_WithCycles(t *testing.T) {
 	}
 	if len(resp.Insights) == 0 {
 		t.Error("expected non-empty insights")
-	}
-}
-
-func TestComputeAnthropicRate_WithSnapshots(t *testing.T) {
-	t.Parallel()
-	s, _ := store.New(":memory:")
-	defer s.Close()
-
-	now := time.Now().UTC()
-	resetsAt := now.Add(3 * time.Hour)
-	// Insert snapshots within last 30 minutes with increasing utilization
-	// First at -20min, last at -5min => 15min elapsed (>5 min), all within 30min window
-	for i := 0; i < 4; i++ {
-		snapshot := &api.AnthropicSnapshot{
-			CapturedAt: now.Add(-20*time.Minute + time.Duration(i)*5*time.Minute),
-			RawJSON:    "{}",
-			Quotas: []api.AnthropicQuota{
-				{Name: "five_hour", Utilization: 10 + float64(i)*5, ResetsAt: &resetsAt},
-			},
-		}
-		_, err := s.InsertAnthropicSnapshot(snapshot)
-		if err != nil {
-			t.Fatalf("failed to insert snapshot %d: %v", i, err)
-		}
-	}
-
-	cfg := createTestConfigWithAnthropic()
-	h := NewHandler(s, nil, nil, nil, cfg)
-
-	rate := h.computeAnthropicRate("five_hour", 25.0, nil)
-
-	if !rate.HasRate {
-		t.Error("expected HasRate to be true with snapshot data")
-	}
-	if rate.Rate <= 0 {
-		t.Errorf("expected positive rate, got %f", rate.Rate)
-	}
-}
-
-func TestComputeAnthropicRate_IdleRate(t *testing.T) {
-	t.Parallel()
-	s, _ := store.New(":memory:")
-	defer s.Close()
-
-	now := time.Now().UTC()
-	resetsAt := now.Add(3 * time.Hour)
-	// Insert snapshots with no utilization change (idle)
-	// First at -20min, last at -5min => 15min elapsed, all within 30min window
-	for i := 0; i < 4; i++ {
-		snapshot := &api.AnthropicSnapshot{
-			CapturedAt: now.Add(-20*time.Minute + time.Duration(i)*5*time.Minute),
-			RawJSON:    "{}",
-			Quotas: []api.AnthropicQuota{
-				{Name: "five_hour", Utilization: 25.0, ResetsAt: &resetsAt},
-			},
-		}
-		_, err := s.InsertAnthropicSnapshot(snapshot)
-		if err != nil {
-			t.Fatalf("failed to insert snapshot %d: %v", i, err)
-		}
-	}
-
-	cfg := createTestConfigWithAnthropic()
-	h := NewHandler(s, nil, nil, nil, cfg)
-
-	rate := h.computeAnthropicRate("five_hour", 25.0, nil)
-
-	if !rate.HasRate {
-		t.Error("expected HasRate to be true even when idle")
-	}
-	if rate.Rate != 0 {
-		t.Errorf("expected rate 0 for idle, got %f", rate.Rate)
-	}
-}
-
-func TestComputeAnthropicRate_NoData(t *testing.T) {
-	t.Parallel()
-	s, _ := store.New(":memory:")
-	defer s.Close()
-
-	cfg := createTestConfigWithAnthropic()
-	h := NewHandler(s, nil, nil, nil, cfg)
-
-	rate := h.computeAnthropicRate("five_hour", 25.0, nil)
-
-	if rate.HasRate {
-		t.Error("expected HasRate to be false with no data")
-	}
-}
-
-func TestComputeAnthropicRate_FallbackToTracker(t *testing.T) {
-	t.Parallel()
-	// No store snapshots, but has tracker summary
-	h := NewHandler(nil, nil, nil, nil, createTestConfigWithAnthropic())
-
-	resetsAt := time.Now().UTC().Add(3 * time.Hour)
-	summary := &tracker.AnthropicSummary{
-		QuotaName:   "five_hour",
-		CurrentUtil: 40.0,
-		ResetsAt:    &resetsAt,
-		CurrentRate: 5.0,
-	}
-
-	rate := h.computeAnthropicRate("five_hour", 40.0, summary)
-
-	if !rate.HasRate {
-		t.Error("expected HasRate to be true from tracker fallback")
-	}
-	if rate.Rate != 5.0 {
-		t.Errorf("expected rate 5.0 from tracker, got %f", rate.Rate)
-	}
-	if rate.TimeToExhaust <= 0 {
-		t.Error("expected positive TimeToExhaust")
 	}
 }
 
@@ -10306,56 +10134,6 @@ func TestLoginRateLimiter_Clear(t *testing.T) {
 }
 
 // ═══════════════════════════════════════════════════════════════════
-// ── computeAnthropicRate with derived values ──
-// ═══════════════════════════════════════════════════════════════════
-
-func TestComputeAnthropicRate_ExhaustsBeforeReset(t *testing.T) {
-	t.Parallel()
-	s, _ := store.New(":memory:")
-	defer s.Close()
-
-	now := time.Now().UTC()
-	// Reset far in the future, high burn rate
-	resetsAt := now.Add(10 * time.Hour)
-
-	// Insert snapshots with steep utilization climb
-	for i := 0; i < 4; i++ {
-		snapshot := &api.AnthropicSnapshot{
-			CapturedAt: now.Add(-20*time.Minute + time.Duration(i)*5*time.Minute),
-			RawJSON:    "{}",
-			Quotas: []api.AnthropicQuota{
-				{Name: "five_hour", Utilization: 10 + float64(i)*20, ResetsAt: &resetsAt},
-			},
-		}
-		s.InsertAnthropicSnapshot(snapshot)
-	}
-
-	cfg := createTestConfigWithAnthropic()
-	atr := tracker.NewAnthropicTracker(s, nil)
-	h := NewHandler(s, nil, nil, nil, cfg)
-	h.SetAnthropicTracker(atr)
-
-	summary := &tracker.AnthropicSummary{
-		QuotaName: "five_hour",
-		ResetsAt:  &resetsAt,
-	}
-	rate := h.computeAnthropicRate("five_hour", 70.0, summary)
-
-	if !rate.HasRate {
-		t.Error("expected HasRate to be true")
-	}
-	if rate.Rate <= 0 {
-		t.Errorf("expected positive rate, got %f", rate.Rate)
-	}
-	if rate.TimeToExhaust <= 0 {
-		t.Error("expected positive TimeToExhaust")
-	}
-	if rate.TimeToReset <= 0 {
-		t.Error("expected positive TimeToReset")
-	}
-}
-
-// ═══════════════════════════════════════════════════════════════════
 // ── percentUsed helper ──
 // ═══════════════════════════════════════════════════════════════════
 
@@ -10779,68 +10557,6 @@ func TestHandler_BuildCopilotInsights_WithTracker(t *testing.T) {
 // ═══════════════════════════════════════════════════════════════════
 // ── Anthropic billing period helpers ──
 // ═══════════════════════════════════════════════════════════════════
-
-func TestGroupAnthropicBillingPeriods(t *testing.T) {
-	t.Parallel()
-	now := time.Now().UTC()
-
-	// Create cycles with decreasing peaks (no reset boundary)
-	cycles := []*store.AnthropicResetCycle{
-		{ID: 1, CycleStart: now.Add(-4 * time.Hour), PeakUtilization: 80},
-		{ID: 2, CycleStart: now.Add(-8 * time.Hour), PeakUtilization: 70},
-		{ID: 3, CycleStart: now.Add(-12 * time.Hour), PeakUtilization: 60},
-	}
-
-	periods := groupAnthropicBillingPeriods(cycles)
-	if len(periods) == 0 {
-		t.Error("expected non-empty billing periods")
-	}
-}
-
-func TestAnthropicBillingPeriodCount_Coverage(t *testing.T) {
-	t.Parallel()
-	now := time.Now().UTC()
-
-	cycles := []*store.AnthropicResetCycle{
-		{ID: 1, CycleStart: now.Add(-4 * time.Hour), PeakUtilization: 80},
-		{ID: 2, CycleStart: now.Add(-8 * time.Hour), PeakUtilization: 20},
-	}
-
-	count := anthropicBillingPeriodCount(cycles)
-	if count < 1 {
-		t.Error("expected at least 1 billing period")
-	}
-}
-
-func TestAnthropicBillingPeriodAvg(t *testing.T) {
-	t.Parallel()
-	now := time.Now().UTC()
-
-	cycles := []*store.AnthropicResetCycle{
-		{ID: 1, CycleStart: now.Add(-4 * time.Hour), PeakUtilization: 80},
-		{ID: 2, CycleStart: now.Add(-8 * time.Hour), PeakUtilization: 60},
-	}
-
-	avg := anthropicBillingPeriodAvg(cycles)
-	if avg <= 0 {
-		t.Error("expected positive average")
-	}
-}
-
-func TestAnthropicBillingPeriodPeak_Coverage(t *testing.T) {
-	t.Parallel()
-	now := time.Now().UTC()
-
-	cycles := []*store.AnthropicResetCycle{
-		{ID: 1, CycleStart: now.Add(-4 * time.Hour), PeakUtilization: 80},
-		{ID: 2, CycleStart: now.Add(-8 * time.Hour), PeakUtilization: 60},
-	}
-
-	peak := anthropicBillingPeriodPeak(cycles)
-	if peak < 60 {
-		t.Errorf("expected peak >= 60, got %f", peak)
-	}
-}
 
 func TestNormalizeAntigravityGroupBy(t *testing.T) {
 	t.Parallel()

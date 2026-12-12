@@ -105,6 +105,23 @@ func TestBuildAnthropicCurrent_ResetStatesAndStarterStatus(t *testing.T) {
 		t.Fatalf("seven_day without reset resetState = %v, want unavailable", quotas[1]["resetState"])
 	}
 
+	// The account endpoint must preserve the default starter without
+	// attaching it to an independent profile.
+	for _, tc := range []struct {
+		query string
+		want  bool
+	}{{"", true}, {"?account=9001", false}} {
+		rr := httptest.NewRecorder()
+		h.currentAnthropic(rr, httptest.NewRequest(http.MethodGet, "/api/current"+tc.query, nil))
+		var body map[string]interface{}
+		if err := json.Unmarshal(rr.Body.Bytes(), &body); err != nil {
+			t.Fatal(err)
+		}
+		if _, ok := body["starterStatuses"]; ok != tc.want {
+			t.Errorf("starter status for %q = %v", tc.query, ok)
+		}
+	}
+
 	// 4. Statusline-only source without resetsAt must NOT report idle; and starterStatuses
 	// must surface that API polling is off when auto_start_5h is enabled.
 	if err := s.SetSetting("provider_settings", `{"anthropic":{"auto_start_5h":"on","source_mode":"statusline"}}`); err != nil {

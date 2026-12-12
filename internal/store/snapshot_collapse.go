@@ -14,7 +14,7 @@ type snapshotRun struct {
 }
 
 var (
-	anthropicRun   = snapshotRun{"anthropic_snapshots", "anthropic_quota_values", ""}
+	anthropicRun   = snapshotRun{"anthropic_snapshots", "anthropic_quota_values", "account_id"}
 	antigravityRun = snapshotRun{"antigravity_snapshots", "antigravity_model_values", "account_id"}
 	codexRun       = snapshotRun{"codex_snapshots", "codex_quota_values", "account_id"}
 	commandCodeRun = snapshotRun{"commandcode_snapshots", "commandcode_quota_values", "account_id"}

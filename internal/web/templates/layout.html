@@ -8,30 +8,27 @@
     <link rel="manifest" href="{{.BasePath}}/manifest.json">
     <meta name="theme-color" content="#0D9488">
     <meta name="base-path" content="{{.BasePath}}">
-    <link rel="preconnect" href="https://fonts.googleapis.com">
-    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-    <link rel="preconnect" href="https://cdn.jsdelivr.net" crossorigin>
-    <link href="https://fonts.googleapis.com/css2?family=Ubuntu:wght@400;500;700&family=Inter:wght@400;500;600&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet">
-    <link rel="preload" href="{{.BasePath}}/static/style.css?v={{.Version}}" as="style">
-    <link rel="preload" href="{{.BasePath}}/static/app.js?v={{.Version}}" as="script">
-    <link rel="stylesheet" href="{{.BasePath}}/static/style.css?v={{.Version}}">
+    <link rel="preload" href="{{.BasePath}}/static/style.css?v={{assetVersion "style.css"}}" as="style">
+    <link rel="preload" href="{{.BasePath}}/static/app.js?v={{assetVersion "app.js"}}" as="script">
+    <link rel="stylesheet" href="{{.BasePath}}/static/style.css?v={{assetVersion "style.css"}}">
     <link rel="stylesheet" href="{{.BasePath}}/static/mistral-recovery.css?v={{mistralRecoveryVersion}}">
-    <link rel="stylesheet" href="{{.BasePath}}/static/fork-ui.css?v={{.Version}}">
-    <script src="{{.BasePath}}/static/theme-init.js?v={{.Version}}"></script>
+    <link rel="stylesheet" href="{{.BasePath}}/static/fork-ui.css?v={{assetVersion "fork-ui.css"}}">
+    <script src="{{.BasePath}}/static/theme-init.js?v={{assetVersion "theme-init.js"}}"></script>
 </head>
 <body>
     {{if ne .Title "Login"}}<a href="#main-content" class="skip-link">Skip to dashboard</a>{{end}}
     {{template "content" .}}
     {{if ne .Title "Login"}}
-    <script src="{{.BasePath}}/static/vendor/chart.umd.min.js?v=4.4.1" defer></script>
-    <script src="{{.BasePath}}/static/vendor/chartjs-adapter-date-fns.bundle.min.js?v=3.0.0" defer></script>
+    <script src="{{.BasePath}}/static/lib/chart-4.4.1.umd.min.js" defer></script>
+    <script src="{{.BasePath}}/static/lib/chartjs-adapter-date-fns-3.0.0.bundle.min.js" defer></script>
     <script src="{{.BasePath}}/static/mistral-recovery.js?v={{mistralRecoveryVersion}}" defer></script>
-    <script src="{{.BasePath}}/static/codex-auth-helper.js?v={{.Version}}-r3" defer></script>
-    <script src="{{.BasePath}}/static/gemini-import-helper.js?v={{.Version}}" defer></script>
+    <script src="{{.BasePath}}/static/codex-auth-helper.js?v={{assetVersion "codex-auth-helper.js"}}" defer></script>
+    <script src="{{.BasePath}}/static/gemini-import-helper.js?v={{assetVersion "gemini-import-helper.js"}}" defer></script>
     <script src="{{.BasePath}}/static/peak-hours.js?v={{peakHoursVersion}}" defer></script>
     {{end}}
-    <script src="{{.BasePath}}/static/costs.js?v={{.Version}}" defer></script>
-    <script src="{{.BasePath}}/static/fork-ui.js?v={{.Version}}" defer></script>
-    <script src="{{.BasePath}}/static/app.js?v={{.Version}}" defer></script>
+    <script src="{{.BasePath}}/static/costs.js?v={{assetVersion "costs.js"}}" defer></script>
+    <script src="{{.BasePath}}/static/fork-ui.js?v={{assetVersion "fork-ui.js"}}" defer></script>
+    <script src="{{.BasePath}}/static/card-entrance.js?v={{assetVersion "card-entrance.js"}}" defer></script>
+    <script src="{{.BasePath}}/static/app.js?v={{assetVersion "app.js"}}" defer></script>
 </body>
 </html>
