@@ -1,4 +1,4 @@
-## Fork 1.1.12
+## Fork 1.1.13
 
-- Add opt-in 24-hour window auto-start (`auto_start_24h`, default off) for Gemini CLI model families (`pro`, `flash`, `flash_lite`) with per-family SQLite reservations, retry cooldowns, starter schedule support, and API key env stripping.
-- Add Gemini starter status readiness details, card Auto-start badges, and a `24h` auto-start status chip on the Gemini sidebar tab.
+- Keep the 5h, 7d and 24h auto-start badges visible on phones and desktops. In the compact sidebar, badges sit below the provider icon. In the expanded sidebar, they sit beside the provider name.
+- Screen readers now announce the provider name and whether auto-start is on or off for each window.

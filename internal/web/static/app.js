@@ -1767,7 +1767,8 @@ function providerTabAutoStartHTML(provider) {
   const prov = settings[provider] || {};
   const chips = windows.map(w => {
     const on = prov[w.key] === 'on';
-    return `<span class="tab-autostart-chip ${on ? 'is-on' : 'is-off'}" title="Auto-start ${w.label}: ${on ? 'On' : 'Off'}">${w.short}</span>`;
+    const status = `Auto-start ${w.label}: ${on ? 'On' : 'Off'}`;
+    return `<span class="tab-autostart-chip ${on ? 'is-on' : 'is-off'}" role="img" aria-label="${status}" title="${status}">${w.short}</span>`;
   }).join('');
   return `<span class="provider-tab-autostart">${chips}</span>`;
 }

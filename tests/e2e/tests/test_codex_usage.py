@@ -21,6 +21,7 @@ def codex_page(page: Page) -> Page:
     ))
     page.goto(url)
     page.add_style_tag(path=str(STATIC_DIR / "style.css"))
+    page.add_script_tag(path=str(STATIC_DIR / "fork-ui.js"))
     page.add_script_tag(path=str(STATIC_DIR / "app.js"))
     return page
 
@@ -38,6 +39,38 @@ def _account(account_id: int = 1, plan: str = "pro", note: str = SOURCE_NOTE) ->
             {"name": "code_review", "utilization": 5},
         ],
     }
+
+
+@pytest.mark.parametrize("width,collapsed", [(320, True), (375, False), (1440, True), (1440, False)])
+def test_sidebar_auto_start_badges_fit(codex_page: Page, width: int, collapsed: bool) -> None:
+    codex_page.set_viewport_size({"width": width, "height": 667})
+    codex_page.add_style_tag(path=str(STATIC_DIR / "fork-ui.css"))
+    codex_page.evaluate("""collapsed => {
+        document.documentElement.classList.toggle('sidebar-collapsed', collapsed);
+        document.body.insertAdjacentHTML('afterbegin', `
+            <aside class="app-header app-sidebar">
+                <div class="provider-tabs" id="provider-tabs" role="tablist">
+                    <button class="provider-tab" data-provider="codex" role="tab">
+                        <img class="provider-tab-icon" alt="" aria-hidden="true">
+                        <span class="provider-tab-label">Codex</span>
+                    </button>
+                </div>
+            </aside>`);
+        State.providerSettings = {codex: {auto_start_5h: 'off', auto_start_7d: 'on'}};
+        syncProviderTabAutoStartIndicators();
+    }""", collapsed)
+
+    tab = codex_page.get_by_role("tab")
+    chips = tab.locator(".tab-autostart-chip")
+    expect(chips).to_have_text(["5h", "7d"])
+    tab_box = tab.bounding_box()
+    assert tab_box is not None
+    for chip in chips.all():
+        box = chip.bounding_box()
+        assert box is not None
+        assert tab_box["x"] <= box["x"]
+        assert box["x"] + box["width"] <= tab_box["x"] + tab_box["width"]
+    expect(tab).to_have_accessible_name("Codex Auto-start 5h: Off Auto-start Weekly: On")
 
 
 @pytest.mark.parametrize("plan,label", [
